@@ -25,5 +25,5 @@ while read -r name address about; do
     fi
     cd - > /dev/null || exit 1
 done < <(tr -d '\r' < "$list" | grep -v '^#' | grep .)
-[ $failed = 0 ] && echo "All $(wc -w <<< "$names") packages work"
+[ $failed = 0 ] && echo "Every package works"
 exit $failed
