@@ -1,4 +1,4 @@
-# Packages for Kurz
+# Libraries for Kurz
 
 The libraries that `kurz install` knows by name.
 

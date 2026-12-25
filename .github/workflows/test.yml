@@ -21,6 +21,6 @@ jobs:
           echo "$PWD/kurz" >> "$GITHUB_PATH"
       - uses: actions/checkout@v5
         with:
-          path: packages
+          path: libraries
       - name: Install and test every package
-        run: bash packages/check.sh
+        run: bash libraries/check.sh
