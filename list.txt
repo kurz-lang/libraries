@@ -1,0 +1,3 @@
+# The packages that "kurz install name" knows, and that "kurz search" searches.
+# Each line: the name, the git address, and what the package does. In alphabetical order.
+statistics https://github.com/kurz-lang/kurz-statistics median, percentiles, deviation, correlation and trends for lists of numbers

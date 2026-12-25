@@ -1,0 +1,26 @@
+name: Tests
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1" # each Monday, because packages and Kurz change
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: kurz-lang/kurz
+          path: kurz
+      - name: Set up Kurz
+        run: |
+          kurz/setup.sh
+          echo "$PWD/kurz" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v5
+        with:
+          path: packages
+      - name: Install and test every package
+        run: bash packages/check.sh
