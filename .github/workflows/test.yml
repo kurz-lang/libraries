@@ -3,12 +3,16 @@ on:
   push:
   pull_request:
   schedule:
-    - cron: "17 5 * * 1" # each Monday, because packages and Kurz change
+    - cron: "17 3 * * *" # each night, because Kurz changes too
 permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
@@ -16,13 +20,20 @@ jobs:
           repository: kurz-lang/kurz
           path: kurz
       - name: Set up Kurz
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: kurz\setup.cmd
+      - name: Set up Kurz
+        shell: bash
         run: |
-          kurz/setup.sh
+          [ "$RUNNER_OS" = Windows ] || kurz/setup.sh
           echo "$PWD/kurz" >> "$GITHUB_PATH"
       - uses: actions/checkout@v5
         with:
           path: libraries
       - name: Get what windows need
+        if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libx11-dev
       - name: Install and test every package
+        shell: bash
         run: bash libraries/check.sh
