@@ -1,6 +1,6 @@
 # The packages that "kurz install name" knows, and that "kurz search" searches.
 # Each line: the name, the git address, and what the package does. In alphabetical order.
-images https://github.com/kurz-lang/kurz-images open, change, draw and save pictures: png, jpg, bmp and gif
-sound https://github.com/kurz-lang/kurz-sound play sound files, tones and samples that the program makes itself
+images https://github.com/kurz-lang/kurz-images open, change, draw and save pictures and photos: png, jpg, bmp and gif
+sound https://github.com/kurz-lang/kurz-sound play music, audio files and tones, and sound that the program makes itself: wav, mp3 and flac
 statistics https://github.com/kurz-lang/kurz-statistics median, percentiles, deviation, correlation and trends for lists of numbers
-window https://github.com/kurz-lang/kurz-window a window with pixels, shapes, text, keys and the mouse, for games and emulators
+window https://github.com/kurz-lang/kurz-window a window for games, graphics and emulators: pixels, shapes, text, the keyboard and the mouse
