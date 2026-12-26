@@ -4,7 +4,10 @@ The libraries that `kurz install` knows by name.
 
 | Package | What it does |
 |---|---|
+| [images](https://github.com/kurz-lang/kurz-images) | Open, change, draw and save pictures: png, jpg, bmp and gif |
+| [sound](https://github.com/kurz-lang/kurz-sound) | Play sound files, tones and samples that the program makes itself |
 | [statistics](https://github.com/kurz-lang/kurz-statistics) | Median, percentiles, deviation, correlation and trends for lists of numbers |
+| [window](https://github.com/kurz-lang/kurz-window) | A window with pixels, shapes, text, keys and the mouse, for games and emulators |
 
 ```
 kurz search numbers        # searches this list

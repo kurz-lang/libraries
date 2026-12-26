@@ -22,5 +22,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           path: libraries
+      - name: Get what windows need
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libx11-dev
       - name: Install and test every package
         run: bash libraries/check.sh
