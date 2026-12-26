@@ -13,8 +13,9 @@ while read -r name address about; do
     [ -n "$about" ] || { problem "$name: say what it does"; continue; }
     grep -qF "| [$name](" README.md || problem "$name: add it to the table in README.md"
     mkdir "$work/$name" && cd "$work/$name" || exit 1
+    # only the last line counts: the first package with a C file also downloads Clang, which says so
     printf 'use %s\nprint("works")\n' "$name" > try.kurz
-    if kurz install "$name" && [ "$(kurz run try.kurz | tr -d '\r')" = works ]; then
+    if kurz install "$name" && [ "$(kurz run try.kurz | tr -d '\r' | tail -n 1)" = works ]; then
         if grep -q '^test "' "packages/$name/$name.kurz"; then
             kurz test "packages/$name/$name.kurz" || problem "$name: its tests"
         else
