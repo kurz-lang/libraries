@@ -12,4 +12,38 @@ window.close()
 again := open_window("again", 50, 50)
 print(again.next())
 again.close()
+
+# The same scene drawn by the processor and by the graphics card must look the same
+glow := (0..<30 * 20 * 4).map(it * 37 % 256)
+large := (0..<600 * 100 * 4).map(if it % 4 == 3: 255 else: it // 50 % 256)
+colors(on_card: bool): [int] =
+    w := open_window("processor and graphics card", 320, 180, scale = 2)
+    if kurz_window_card(if on_card: 1 else: -1) != on_card: exit("there is no graphics card to use here")
+    for time in 1..3:
+        w.clear("#203040")
+        w.draw(large, 600, -50, 60)
+        for i in 0..<60:
+            w.draw(glow, 30, i * 47 % 330 - 10, i * 31 % 190 - 10, size = 1 + i % 3)
+            w.box(i * 5, i * 3, 4, 7, "red")
+        w.circle(100, 80, 30, "yellow")
+        w.line(0, 170, 319, 5, "cyan")
+        w.write(-3, 20, "Kurz é\nZwei", "white", 3)
+        if time < 3: ignored := w.next()
+    found := (0..<320 * 180).map(number_of(w.color(it % 320, it // 320)))
+    # Reading a pixel gave the picture back to the processor, which goes on in the same window
+    w.box(0, 0, 5, 5, "blue")
+    if not w.next() or w.color(2, 2) != "#0000ff" or kurz_window_card(0): exit("the processor does not go on")
+    w.close()
+    found
+
+one, two := colors(false), colors(true)
+if one.unique().length < 100: exit("almost nothing was drawn")
+# Each see-through layer can be rounded differently by 1 of 255, and up to 5 or so lie on each other here
+counts := [0] * 256
+for i in 0..<one.length:
+    for part in [0, 8, 16]: counts[abs(((one[i] >> part) & 255) - ((two[i] >> part) & 255))] += 1
+for by, count in counts:
+    if by > 0 and count > 0: print("{count} of {one.length * 3} parts of colors differ by {by}")
+if counts[5..].sum() > 0 or counts[3..].sum() * 100 > one.length * 3: exit("the two pictures are not the same")
+print("the graphics card draws the same")
 print("done")

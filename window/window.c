@@ -12,6 +12,7 @@
 
 static uint32_t *pixels;              /* the picture: 0xRRGGBB for each pixel */
 static uint32_t *enlarged;            /* the same, as large as the window, for Linux and Mac */
+static uint32_t *wide_line;           /* room for one line of an enlarged picture */
 static int width, height, scale;
 static bool is_open, is_closed, is_test;
 static int mouse_x, mouse_y;
@@ -20,6 +21,8 @@ static int moved_x, moved_y;
 static double last_time, frame_time;
 static int open_count;
 static bool (*show_with)(void);       /* of the package space, which shows the picture with the graphics card */
+static bool is_on_card;               /* the card shows the picture, see card.h */
+static void card_show(void);
 
 /* The keys that are down, by name, and those that went down since the last picture */
 #define MOST_KEYS 48
@@ -95,7 +98,7 @@ static LRESULT CALLBACK on_event(HWND place, UINT kind, WPARAM first, LPARAM sec
     case WM_PAINT: {
         PAINTSTRUCT paint;
         HDC screen = BeginPaint(place, &paint);
-        if (show_with) {
+        if (show_with || is_on_card) {
             EndPaint(place, &paint);
             return 0;
         }
@@ -152,7 +155,8 @@ static const char *system_open(const char *title) {
 }
 
 static void system_show(void) {
-    if (!show_with || !show_with()) InvalidateRect(window, NULL, FALSE);
+    if (is_on_card) card_show();
+    else if (!show_with || !show_with()) InvalidateRect(window, NULL, FALSE);
     MSG event;
     while (PeekMessageW(&event, NULL, 0, 0, PM_REMOVE)) {
         TranslateMessage(&event);
@@ -495,7 +499,8 @@ static const char *key_name(XKeyEvent *event) {
 }
 
 static void system_show(void) {
-    if (!show_with || !show_with()) {
+    if (is_on_card) card_show();
+    else if (!show_with || !show_with()) {
         enlarge();
         XPutImage(display, window, pen, image, 0, 0, 0, 0, (unsigned int)(width * scale), (unsigned int)(height * scale));
     }
@@ -554,6 +559,23 @@ void *kurz_window_system(int part) { return part ? (void *)(uintptr_t)window : d
 #endif
 
 #include "pad.h"
+#include "card.h"
+
+/* A scene that draws more than 2.5 million pixels of pictures each time, for 20 pictures, takes the processor 4 ms or more.
+   Then the graphics card draws. See-through pixels take three times as long, and count so. */
+static int64_t work;
+static int heavy_count, sent_count;
+static bool card_failed;
+static void count_work(void) {
+    heavy_count = work > 2500000 ? heavy_count + 1 : 0;
+    /* Pictures that change each time, as in an emulator, take longer to send to the card than to draw here */
+    sent_count = card_sent > 1000000 ? sent_count + 1 : 0;
+    work = card_sent = 0;
+    if (is_on_card && sent_count == 20 && card_wish == 0) card_read();
+    if (is_on_card || show_with || is_test || card_failed || card_wish < 0 || (card_wish == 0 && heavy_count < 20)) return;
+    is_on_card = card_start();
+    card_failed = !is_on_card;
+}
 
 void kurz_window_hold(bool wants) {
     if (!is_open || wants == is_mouse_held) return;
@@ -567,6 +589,9 @@ void kurz_window_close(void) {
     kurz_window_hold(false);
     bool was_open = is_open;
     is_open = false;
+    if (is_on_card) card_close();
+    is_on_card = card_failed = false;
+    work = card_sent = heavy_count = sent_count = 0;
     if (show_with) show_with();                          /* a last time: it sees that there is no picture, and lets go of the window */
     show_with = NULL;
     if (was_open && !is_test) system_close();
@@ -584,9 +609,11 @@ const char *kurz_window_open(const char *title, int64_t w, int64_t h, int64_t ti
     width = (int)w, height = (int)h, scale = (int)times;
     free(pixels);
     free(enlarged);
+    free(wide_line);
+    wide_line = calloc((size_t)w, 4);
     pixels = calloc((size_t)(w * h), 4);
     enlarged = calloc((size_t)(w * h * times * times), 4);
-    if (!pixels || !enlarged) return "there is not enough memory";
+    if (!pixels || !enlarged || !wide_line) return "there is not enough memory";
     is_closed = false;
     mouse_x = mouse_y = 0;
     pad_held = 0;
@@ -618,6 +645,7 @@ bool kurz_window_next(double each_second) {
     frame_time = last_time ? now - last_time : 1 / each_second;
     if (frame_time > 0.25) frame_time = 0.25;            /* after a pause, things do not jump */
     last_time = now;
+    count_work();
     system_show();
     if (is_mouse_held) system_moved();
     read_pad();
@@ -659,13 +687,21 @@ int64_t kurz_window_color(const char *text) {
 }
 
 static inline void put(int64_t x, int64_t y, int64_t color) {
-    if (x >= 0 && y >= 0 && x < width && y < height) pixels[y * width + x] = (uint32_t)color;
+    if (card_state == CARD_DRAWS) card_box(x, y, 1, 1, color);
+    else if (x >= 0 && y >= 0 && x < width && y < height) pixels[y * width + x] = (uint32_t)color;
 }
 
-int64_t kurz_window_get(int64_t x, int64_t y) { return is_open && x >= 0 && y >= 0 && x < width && y < height ? (int64_t)(pixels[y * width + x] & 0xffffff) : -1; }
+int64_t kurz_window_get(int64_t x, int64_t y) {
+    if (is_on_card) card_read();
+    return is_open && x >= 0 && y >= 0 && x < width && y < height ? (int64_t)(pixels[y * width + x] & 0xffffff) : -1;
+}
 
 void kurz_window_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t color) {
     if (!pixels) return;
+    if (card_state == CARD_DRAWS) {
+        card_box(x, y, w, h, color);
+        return;
+    }
     int64_t right = x + w > width ? width : x + w, bottom = y + h > height ? height : y + h;
     for (int64_t j = y < 0 ? 0 : y; j < bottom; j++)
         for (int64_t i = x < 0 ? 0 : x; i < right; i++) pixels[j * width + i] = (uint32_t)color;
@@ -680,9 +716,15 @@ void kurz_window_line(int64_t x1, int64_t y1, int64_t x2, int64_t y2, int64_t co
 
 void kurz_window_circle(int64_t x, int64_t y, int64_t radius, int64_t color) {
     if (!pixels) return;
-    for (int64_t j = y - radius < 0 ? 0 : y - radius; j <= y + radius && j < height; j++)
+    for (int64_t j = y - radius < 0 ? 0 : y - radius; j <= y + radius && j < height; j++) {
+        if (card_state == CARD_DRAWS) {
+            int64_t half = (int64_t)sqrt((double)(radius * radius + radius - (j - y) * (j - y)));
+            card_box(x - half, j, half * 2 + 1, 1, color);
+            continue;
+        }
         for (int64_t i = x - radius < 0 ? 0 : x - radius; i <= x + radius && i < width; i++)
             if ((i - x) * (i - x) + (j - y) * (j - y) <= radius * radius + radius) put(i, j, color);
+    }
 }
 
 /* The next letter of a text, and moves behind it */
@@ -720,8 +762,10 @@ void kurz_window_write(int64_t x, int64_t y, const char *text, int64_t color, in
         }
         const unsigned char *shape = shape_of(code);
         for (int row = 0; row < 8; row++)
-            for (int column = 0; column < 8; column++)
-                if (shape[row] >> column & 1) kurz_window_box(x + column * size, y + row * size, size, size, color);
+            for (int column = 0, wide = 1; column < 8; column += wide) {       /* dots beside each other are one box */
+                for (wide = 1; (shape[row] >> column & 1) && column + wide < 8 && (shape[row] >> (column + wide) & 1);) wide++;
+                if (shape[row] >> column & 1) kurz_window_box(x + column * size, y + row * size, size * wide, size, color);
+            }
         x += 8 * size;
     }
 }
@@ -742,45 +786,100 @@ static inline void mix(uint32_t *place, const uint8_t *a) {
 #undef PART
 }
 
+/* The same for 4 pixels at once, with steps that every processor has */
+typedef uint8_t Bytes __attribute__((vector_size(16)));
+typedef uint16_t Halves __attribute__((vector_size(16)));
+typedef uint32_t Four __attribute__((vector_size(16)));
+static inline Halves mix_two(Halves a, Halves under) {
+    Halves solid = __builtin_shufflevector(a, a, 3, 3, 3, 3, 7, 7, 7, 7);
+    Halves sum = a * solid + under * (255 - solid) + 127;
+    return (sum + 1 + (sum >> 8)) >> 8;
+}
+static inline void mix_four(uint32_t *place, const uint8_t *from) {
+    const Bytes nothing = {0};
+    Four a, under;
+    memcpy(&a, from, 16);
+    memcpy(&under, place, 16);
+    Four untouched = (Four)(a >> 24 == 0);
+    a = (a & 0xff00ff00) | (a & 0xff) << 16 | (a >> 16 & 0xff);          /* blue first, as in the window */
+#define LOW(x) (Halves)__builtin_shufflevector((Bytes)(x), nothing, 0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23)
+#define HIGH(x) (Halves)__builtin_shufflevector((Bytes)(x), nothing, 8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31)
+    Halves low = mix_two(LOW(a), LOW(under)), high = mix_two(HIGH(a), HIGH(under));
+#undef LOW
+#undef HIGH
+    Four mixed = (Four)__builtin_shufflevector((Bytes)low, (Bytes)high, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30);
+    /* The highest byte is 0 where something was drawn, and stays as it was where the picture is see-through */
+    mixed = (mixed & 0xffffff) | (under & 0xff000000 & untouched);
+    memcpy(place, &mixed, 16);
+}
+
+/* count pixels beside each other. 8 at a time, which are often all solid, or all see-through. */
+static void mix_line(uint32_t *place, const uint8_t *from, int64_t count) {
+    const uint32_t one = 1;
+    int64_t x = 0;
+    if (*(const uint8_t *)&one == 1)
+        for (; x + 8 <= count; x += 8) {
+            uint32_t part[8], all = 0xff000000, any = 0;
+            memcpy(part, from + x * 4, 32);
+            for (int i = 0; i < 8; i++) all &= part[i], any |= part[i];
+            if (all >= 0xff000000)
+                for (int i = 0; i < 8; i++) place[x + i] = (part[i] & 0xff) << 16 | (part[i] & 0xff00) | (part[i] >> 16 & 0xff);
+            else if (any >> 24) mix_four(place + x, from + x * 4), mix_four(place + x + 4, from + x * 4 + 16), work += 16;
+        }
+    for (; x < count; x++) mix(place + x, from + x * 4);
+}
+
 /* A picture of 4 bytes for each pixel: red, green, blue and how solid it is */
 void kurz_window_pixels(const uint8_t *from, int64_t w, int64_t h, int64_t left, int64_t top, int64_t size) {
     if (!pixels || size > 100000 || left > width || top > height || left < -w * size || top < -h * size) return;
     int64_t first = left < 0 ? -left : 0, last = left + w * size > width ? width - left : w * size;    /* inside the picture */
-    const uint32_t one = 1;
-    const bool is_little = *(const uint8_t *)&one == 1;
+    int64_t made = -1;                                     /* the row that is enlarged in wide_line */
+    if (first >= last) return;
+    int64_t above = top < 0 ? 0 : top, below = top + h * size > height ? height : top + h * size;
+    if (below <= above) return;
+    if (card_state == CARD_DRAWS) {
+        card_picture(from, w, h, left, top, size);
+        return;
+    }
+    work += (last - first) * (below - above);
     for (int64_t y = top < 0 ? 0 : top; y < top + h * size && y < height; y++) {
-        int64_t line = y * width + left;
         const uint8_t *row = from + (y - top) / size * w * 4;
         if (size == 1) {
-            /* 8 pixels at a time where all of them are solid, or see-through */
-            int64_t x = first;
-            for (; x + 8 <= last; x += 8) {
-                uint32_t part[8], all = 0xff000000, any = 0;
-                memcpy(part, row + x * 4, 32);
-                for (int i = 0; i < 8; i++) all &= part[i], any |= part[i];
-                if (is_little && all >= 0xff000000)
-                    for (int i = 0; i < 8; i++) pixels[line + x + i] = (part[i] & 0xff) << 16 | (part[i] & 0xff00) | (part[i] >> 16 & 0xff);
-                else if (!is_little || any >> 24)
-                    for (int i = 0; i < 8; i++) mix(pixels + line + x + i, row + (x + i) * 4);
-            }
-            for (; x < last; x++) mix(pixels + line + x, row + x * 4);
+            mix_line(pixels + y * width + left + first, row + first * 4, last - first);
             continue;
         }
-        const uint8_t *a = row + first / size * 4;
-        for (int64_t x = first, inside = first % size; x < last; x++) {
-            mix(pixels + line + x, a);
-            if (++inside == size) {
-                inside = 0;
-                a += 4;
+        if (made != (y - top) / size) {
+            made = (y - top) / size;
+            for (int64_t x = first; x < last;) {
+                uint32_t dot;
+                memcpy(&dot, row + x / size * 4, 4);
+                int64_t end = (x / size + 1) * size;
+                if (end > last) end = last;
+                for (; x < end; x++) wide_line[x - first] = dot;
             }
         }
+        mix_line(pixels + y * width + left + first, (const uint8_t *)wide_line, last - first);
     }
 }
 
 /* For other packages: the picture, and how many windows were opened, as a system can give a new one the name of an old */
 int kurz_window_count(void) { return open_count; }
 uint32_t *kurz_window_picture(int *w, int *h, int *times, bool *in_test) {
+    if (is_on_card) {                                     /* the package space takes the card itself */
+        card_read();
+        card_close();
+        is_on_card = false;
+        card_failed = true;
+    }
     *w = width, *h = height, *times = scale, *in_test = is_test;
     return is_open ? pixels : NULL;
 }
 void kurz_window_show_with(bool (*show)(void)) { show_with = show; }
+
+/* For tests: 1 draws with the graphics card, -1 never does, and 0 is as usual. Whether the card draws now */
+bool kurz_window_card(int64_t wish) {
+    card_wish = (int)wish;
+    if (wish < 0 && is_on_card) card_read();
+    if (wish > 0 && is_open && !is_test && !is_on_card) count_work();
+    return card_state == CARD_DRAWS;
+}

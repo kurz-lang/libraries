@@ -1,3 +1,3 @@
 # The packages that this project uses, at these versions. "kurz install" gets them all.
 images https://github.com/kurz-lang/libraries//images 7fea50d68f5678827d7023abd936ebd40a15b579
-window https://github.com/kurz-lang/libraries//window bf855c3e28ab2e5a5e35af12cb44696a5fe141e6
+window https://github.com/kurz-lang/libraries//window 6bde41b638260c6d4b14bed9e17960172f54ce28

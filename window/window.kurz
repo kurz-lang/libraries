@@ -25,6 +25,7 @@ use "window.c":
     kurz_window_circle(x: int, y: int, radius: int, color: int)
     kurz_window_write(x: int, y: int, words: text, color: int, size: int)
     kurz_window_pixels(pixels: [byte], width: int, height: int, x: int, y: int, size: int)
+    kurz_window_card(wish: int): bool
 
 # The number of a color: "#ff8800", "#f80" or a name
 number_of(color: text): int =

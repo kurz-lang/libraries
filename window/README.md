@@ -40,6 +40,14 @@ Gamepads work without anything to install. The first one that is connected is us
 
 A color is `"#ff8800"`, `"#f80"` or a name such as `"orange"`.
 
+## Large and busy pictures
+
+The processor draws, which is enough for most programs. When a game draws a lot for each picture, on Windows and Linux the graphics card takes over by itself, and nothing in the program changes. That is up to 3 times faster on a laptop with a small graphics chip: at 1920 by 1080 pixels, 300 see-through pictures of 128 by 128 take 4.5 ms, and 12.6 ms with the processor. Scenes that are just large enough for it gain little. Good to know:
+
+- The change takes about 60 ms, once, and 30 MB of memory.
+- `window.color(x, y)` gives the picture back to the processor, as do large pictures that are different each time, such as the screen of an emulator: sending those to the card would be slower.
+- On a Mac, the processor always draws.
+
 ## What it needs
 
 - **Windows:** nothing.
