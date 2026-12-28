@@ -12,6 +12,8 @@ The official libraries for [Kurz](https://github.com/kurz-lang/kurz), each in a 
 | [live](live) | Web pages that change without loading again, and without JavaScript of your own: live updates, forms, search, drag and drop |
 | [online](online) | Multiplayer games and other programs that talk over a network: hosts, players and messages |
 | [pages](pages) | The look and the parts of web pages: a menu, cards, forms, tables and charts |
+| [reflex](https://github.com/krazybaboon17/kurz-reflex) | Declarative, reactive web UI components and themes inspired by Python's Reflex |
+| [requests](https://github.com/krazybaboon17/kurz-requests) | HTTP and HTTPS client modeled after Python's requests, with sessions, cookies, auth, redirects, downloads and uploads |
 | [sound](sound) | Play sound files, tones and samples that the program makes itself |
 | [space](space) | 3D games: shapes, light, fog, pictures on walls, an eye that walks around, and bodies that stop at walls |
 | [statistics](statistics) | Median, percentiles, deviation, correlation and trends for lists of numbers |

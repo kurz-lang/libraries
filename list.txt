@@ -8,6 +8,8 @@ images https://github.com/kurz-lang/libraries//images open, change, draw and sav
 live https://github.com/kurz-lang/libraries//live web pages that change without loading again and without javascript: live updates, chats, forms, search, drag and drop
 online https://github.com/kurz-lang/libraries//online multiplayer games and other programs that talk over a network: hosts, players and messages
 pages https://github.com/kurz-lang/libraries//pages the look and the parts of web pages: menus, cards, forms, tables, charts and a style, or css, for light and dark
+reflex https://github.com/krazybaboon17/kurz-reflex declarative, reactive web UI components and themes inspired by Python's Reflex
+requests https://github.com/krazybaboon17/kurz-requests HTTP and HTTPS client modeled after Python's requests, with sessions, cookies, auth, redirects, downloads and uploads
 sound https://github.com/kurz-lang/libraries//sound play music, audio files and tones, and sound that the program makes itself: wav, mp3 and flac
 space https://github.com/kurz-lang/libraries//space 3D games: shapes, light, fog, pictures on walls, an eye that walks, and bodies that stop at walls
 statistics https://github.com/kurz-lang/libraries//statistics median, percentiles, deviation, correlation and trends for lists of numbers
