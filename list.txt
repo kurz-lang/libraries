@@ -3,6 +3,7 @@
 accounts https://github.com/kurz-lang/libraries//accounts accounts for a website: signing up, logging in, passwords, sessions and roles
 crypto https://github.com/krazybaboon17/kurz-crypto hashing (MD5, SHA-1, SHA-256, SHA-512), HMAC, CRC32, Adler-32, UUID v4 and secure randomness
 csv https://github.com/krazybaboon17/kurz-csv RFC 4180 CSV and TSV parser and writer with quoted fields, custom delimiters and file helpers
+encoding https://github.com/krazybaboon17/kurz-encoding Base64, Base64URL, hexadecimal, URL percent-encoding, query strings and XML escaping
 game https://github.com/kurz-lang/libraries//game what 2D games need: sprites, animations, levels, a camera, menus, sparks and a level editor
 images https://github.com/kurz-lang/libraries//images open, change, draw and save pictures and photos: png, jpg, bmp and gif
 live https://github.com/kurz-lang/libraries//live web pages that change without loading again and without javascript: live updates, chats, forms, search, drag and drop
