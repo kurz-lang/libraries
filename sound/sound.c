@@ -1,6 +1,10 @@
 /* The C side of the sound package: plays files, tones and samples with miniaudio, which is in miniaudio.h. */
 #define MINIAUDIO_IMPLEMENTATION
 #define MA_NO_ENCODING
+#ifdef __wasm__                    /* in a browser, there are no threads, and the page has the speaker */
+#define MA_NO_THREADING
+#define MA_NO_DEVICE_IO
+#endif
 #include "miniaudio.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -20,6 +24,9 @@ typedef struct Playing {
 } Playing;
 
 static ma_engine engine;
+#ifdef __wasm__
+static ma_resource_manager web_files;
+#endif
 static bool is_open, is_test;
 static Playing *all;
 static int64_t last_number;
@@ -43,6 +50,24 @@ static const char *open_engine(void) {
         config.channels = 1;
         config.sampleRate = 44100;
     }
+#ifdef __wasm__
+    if (!is_test) {
+        config.noDevice = MA_TRUE;
+        config.channels = 2;
+        config.sampleRate = 48000;
+    }
+    static bool has_files;
+    if (!has_files) {
+        ma_resource_manager_config files = ma_resource_manager_config_init();
+        files.jobThreadCount = 0;
+        files.flags = MA_RESOURCE_MANAGER_FLAG_NO_THREADING;
+        files.decodedFormat = ma_format_f32;
+        files.decodedSampleRate = config.sampleRate;
+        if (ma_resource_manager_init(&files, &web_files) != MA_SUCCESS) return "there is not enough memory";
+        has_files = true;
+    }
+    config.pResourceManager = &web_files;
+#endif
     ma_result result = ma_engine_init(&config, &engine);
     if (result != MA_SUCCESS) return ma_result_description(result);
     is_open = true;
@@ -102,7 +127,12 @@ static long size_of(const char *path) {
 const char *kurz_sound_file(const char *path, bool repeats, double volume) {
     const char *problem = open_engine();
     if (*problem) return problem;
+#ifdef __wasm__
+    bool is_long = false;              /* reading while it plays needs a thread */
+    (void)size_of;
+#else
     bool is_long = size_of(path) > 1000000;
+#endif
     Playing *playing = new_playing();
     if (!playing) return "there is not enough memory";
     ma_uint32 flags = MA_SOUND_FLAG_NO_SPATIALIZATION | (is_long ? MA_SOUND_FLAG_STREAM : MA_SOUND_FLAG_DECODE);
@@ -282,3 +312,16 @@ bool kurz_sound_heard(double *samples, int64_t count) {
     }
     return true;
 }
+
+#ifdef __wasm__
+/* web.js of Kurz asks for the next moment of sound, whenever the program waits: 48000 pairs of left and right a second.
+   NULL when the program has not played anything. */
+__attribute__((export_name("kurz_sound_next"))) float *kurz_sound_next(int count) {
+    static float part[1024];
+    ma_uint64 got = 0;
+    if (!is_open || is_test || count > 512) return NULL;
+    memset(part, 0, sizeof part);
+    ma_engine_read_pcm_frames(&engine, part, (ma_uint64)count, &got);
+    return part;
+}
+#endif
