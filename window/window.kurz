@@ -26,6 +26,8 @@ use "window.c":
     kurz_window_write(x: int, y: int, words: text, color: int, size: int)
     kurz_window_pixels(pixels: [byte], width: int, height: int, x: int, y: int, size: int)
     kurz_window_card(wish: int): bool
+    kurz_window_fills(wish: bool)
+    kurz_window_size(part: int): int
 
 # The number of a color: "#ff8800", "#f80" or a name
 number_of(color: text): int =
@@ -39,7 +41,10 @@ model Window:
     pictures_a_second: float
 
     # Shows what was drawn and waits for the next picture: while window.next(): ... False when the window is closed.
-    next(): bool = kurz_window_next(pictures_a_second)
+    next(): bool =
+        is_open := kurz_window_next(pictures_a_second)
+        width, height = kurz_window_size(0), kurz_window_size(1)
+        is_open
 
     # How long the last picture took, so that things move as fast on every computer: x += 100 * window.seconds()
     seconds(): float = kurz_window_seconds()
@@ -85,13 +90,16 @@ model Window:
         number := kurz_window_get(x, y)
         if number < 0: "" else: "#{(0..5).map("0123456789abcdef"[(number >> (20 - it * 4)) & 15]).join("")}"
 
-# Opens a window. With scale = 3, each pixel is 3 pixels wide and high on the screen.
-open_window(title: text, width: int, height: int, scale = 1, pictures_a_second: float = 60): Window =
+# Opens a window. With scale = 3, each pixel is 3 pixels wide and high on the screen. With fills = true, a window in a
+# browser fills the page: its long and its short side are at least as long as asked, and window.width and window.height
+# change when a phone is turned.
+open_window(title: text, width: int, height: int, scale = 1, pictures_a_second: float = 60, fills = false): Window =
     if width < 1 or height < 1 or scale < 1 or width * scale > 10000 or height * scale > 10000: fail("a window cannot be {width * scale} by {height * scale} pixels")
     if pictures_a_second < 1 or pictures_a_second > 1000: fail("a window shows from 1 to 1000 pictures a second")
+    kurz_window_fills(fills)
     problem := kurz_window_open(title, width, height, scale)
     if problem != "": fail("cannot open the window: {problem}")
-    Window(width, height, pictures_a_second)
+    Window(kurz_window_size(0), kurz_window_size(1), pictures_a_second)
 
 # For tests: windows are not shown. press("left") holds a key, release("left") lets it go, move_mouse(10, 5) and
 # move_stick(-1, 0) move.

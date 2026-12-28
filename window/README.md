@@ -23,7 +23,7 @@ while window.next():
 
 | Function | Does |
 |---|---|
-| `open_window(title, width, height, scale = 1, pictures_a_second = 60)` | Opens a window; with `scale = 3`, each pixel is 3 wide and high |
+| `open_window(title, width, height, scale = 1, pictures_a_second = 60, fills = false)` | Opens a window; with `scale = 3`, each pixel is 3 wide and high. With `fills = true`, it has the shape of the page in a browser |
 | `window.next()` | Shows what was drawn and waits for the next picture; false when the window is closed |
 | `window.seconds()` | How long the last picture took, so that things move as fast on every computer |
 | `window.clear(color)`, `.dot(x, y, color)`, `.box(x, y, width, height, color)`, `.line(x1, y1, x2, y2, color)`, `.circle(x, y, radius, color)` | Draws |

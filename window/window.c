@@ -196,6 +196,8 @@ static void system_wait(double seconds) { Sleep((DWORD)(seconds * 1000)); }
 #define FROM_PAGE(name) __attribute__((import_module("kurz"), import_name(name)))
 FROM_PAGE("open") extern void page_open(const char *title, int width, int height, int scale);
 FROM_PAGE("close") extern void page_close(void);
+/* Changes the size to one that has the shape of the page, with both sides at least as long */
+FROM_PAGE("fill") extern void page_fill(int *width, int *height);
 FROM_PAGE("show") extern void page_show(const uint32_t *pixels, int width, int height);
 FROM_PAGE("time") extern double page_time(void);
 FROM_PAGE("next") extern void page_next(double seconds); /* waits until the next picture may be shown */
@@ -613,8 +615,22 @@ void kurz_window_test(void) {
 }
 
 /* "" if it worked, otherwise why not */
+/* In a browser, a window may fill the page. Elsewhere it keeps its size. */
+static bool fills;
+static int least_width, least_height;
+void kurz_window_fills(bool wish) { fills = wish; }
+int64_t kurz_window_size(int64_t part) { return part ? height : width; }
+
 const char *kurz_window_open(const char *title, int64_t w, int64_t h, int64_t times) {
     if (is_open) return "there is already a window";
+    least_width = (int)w, least_height = (int)h;
+#ifdef __wasm__
+    if (fills && !is_test) {
+        int wide = least_width, high = least_height;
+        page_fill(&wide, &high);
+        w = wide, h = high;
+    }
+#endif
     width = (int)w, height = (int)h, scale = (int)times;
     free(pixels);
     free(enlarged);
@@ -656,6 +672,20 @@ bool kurz_window_next(double each_second) {
     last_time = now;
     count_work();
     system_show();
+#ifdef __wasm__
+    if (fills) {                                         /* the page has another shape: a phone was turned */
+        int wide = least_width, high = least_height;
+        page_fill(&wide, &high);
+        if (wide != width || high != height) {
+            uint32_t *new_pixels = calloc((size_t)wide * (size_t)high, 4), *new_line = calloc((size_t)wide, 4);
+            if (new_pixels && new_line) {
+                free(pixels), free(wide_line);
+                pixels = new_pixels, wide_line = new_line, width = wide, height = high;
+                system_open("");
+            } else free(new_pixels), free(new_line);
+        }
+    }
+#endif
     if (is_mouse_held) system_moved();
     read_pad();
     if (is_closed) kurz_window_close();
