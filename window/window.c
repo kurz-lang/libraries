@@ -205,6 +205,15 @@ FROM_PAGE("hold") extern void page_hold(bool is_held);
 FROM_PAGE("moved") extern void page_moved(int *x, int *y);
 /* The buttons that are down, in the order of pad_names, or -1 without a gamepad */
 FROM_PAGE("pad") extern int page_pad(double *sticks);
+/* On touch screens, the page has buttons for the keys that a program asks for */
+FROM_PAGE("asks") extern void page_asks(const char *name);
+static void asks(const char *name) {
+    static char known[MOST_KEYS][16];
+    static int count;
+    if (place_of(known, count, name) >= 0 || count == MOST_KEYS || strlen(name) > 15 || !strncmp(name, "pad_", 4)) return;
+    strcpy(known[count++], name);
+    page_asks(name);
+}
 
 static const char *system_open(const char *title) {
     page_open(title, width, height, scale);
@@ -656,8 +665,17 @@ bool kurz_window_next(double each_second) {
 double kurz_window_seconds(void) { return frame_time; }
 double kurz_window_stick(int64_t part) { return part >= 0 && part < 4 ? sticks[part] : 0; }
 int64_t kurz_window_mouse(int64_t part) { return part ? mouse_y : mouse_x; }
-bool kurz_window_held(const char *name) { return place_of(held, held_count, name) >= 0; }
-bool kurz_window_pressed(const char *name) { return place_of(fresh, fresh_count, name) >= 0; }
+#ifndef __wasm__
+#define asks(name)
+#endif
+bool kurz_window_held(const char *name) {
+    asks(name);
+    return place_of(held, held_count, name) >= 0;
+}
+bool kurz_window_pressed(const char *name) {
+    asks(name);
+    return place_of(fresh, fresh_count, name) >= 0;
+}
 
 /* In a test: a key goes down or up, or the mouse goes somewhere */
 void kurz_window_key(const char *name, bool is_down) { key_changed(name, is_down); }
