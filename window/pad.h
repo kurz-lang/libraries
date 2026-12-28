@@ -21,7 +21,13 @@ static void pad_changed(uint32_t buttons, double x, double y, double right_x, do
     sticks[0] = stick(x), sticks[1] = stick(y), sticks[2] = stick(right_x), sticks[3] = stick(right_y);
 }
 
-#if defined(_WIN32)
+#if defined(__wasm__)
+static void read_pad(void) {
+    double places[4] = {0};
+    int buttons = page_pad(places);
+    pad_changed(buttons < 0 ? 0 : (uint32_t)buttons, places[0], places[1], places[2], places[3]);
+}
+#elif defined(_WIN32)
 /* XInput, which is in Windows. The program only looks for it when it runs, so it need not be linked. */
 typedef struct { DWORD number; WORD buttons; BYTE left, right; SHORT x, y, right_x, right_y; } PadState;
 

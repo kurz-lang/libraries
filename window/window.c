@@ -44,12 +44,14 @@ static void key_changed(const char *name, bool is_down) {
     }
 }
 
+#if !defined(__wasm__)
 static const char *letter_name(int c) {
     static char name[2];
     if (c >= 'A' && c <= 'Z') c += 32;
     name[0] = (char)(c > 32 && c < 127 ? c : 0);
     return name;
 }
+#endif
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -184,6 +186,43 @@ static double system_time(void) {
 }
 
 static void system_wait(double seconds) { Sleep((DWORD)(seconds * 1000)); }
+
+#elif defined(__wasm__)
+/* In a browser, web.js of Kurz has the window. The program runs in a worker, which may wait. */
+#define FROM_PAGE(name) __attribute__((import_module("kurz"), import_name(name)))
+FROM_PAGE("open") extern void page_open(const char *title, int width, int height, int scale);
+FROM_PAGE("close") extern void page_close(void);
+FROM_PAGE("show") extern void page_show(const uint32_t *pixels, int width, int height);
+FROM_PAGE("time") extern double page_time(void);
+FROM_PAGE("next") extern void page_next(double seconds); /* waits until the next picture may be shown */
+/* 0: nothing more, 1: the key "name" is down if values[0], 2: the mouse is at values, 3: another window is in front */
+FROM_PAGE("event") extern int page_event(char *name, int *values);
+FROM_PAGE("hold") extern void page_hold(bool is_held);
+FROM_PAGE("moved") extern void page_moved(int *x, int *y);
+/* The buttons that are down, in the order of pad_names, or -1 without a gamepad */
+FROM_PAGE("pad") extern int page_pad(double *sticks);
+
+static const char *system_open(const char *title) {
+    page_open(title, width, height, scale);
+    return "";
+}
+
+static void system_show(void) {
+    char name[16];
+    int values[2];
+    page_show(pixels, width, height);
+    for (int kind; (kind = page_event(name, values));) {
+        if (kind == 1) key_changed(name, values[0]);
+        else if (kind == 2) mouse_x = values[0], mouse_y = values[1];
+        else held_count = 0;
+    }
+}
+
+static void system_hold(bool is_held) { page_hold(is_held); }
+static void system_moved(void) { page_moved(&moved_x, &moved_y); }
+static void system_close(void) { page_close(); }
+static double system_time(void) { return page_time(); }
+void *kurz_window_system(int part) { (void)part; return NULL; }
 
 #else
 #include <time.h>
@@ -568,9 +607,13 @@ bool kurz_window_next(double each_second) {
         frame_time = 1 / each_second;
         return !is_closed;
     }
+#ifdef __wasm__
+    page_next(1 / each_second);
+#else
     double wanted = last_time + 1 / each_second;
     for (double left; (left = wanted - system_time()) > 0;)
         if (left > 0.002) system_wait(left - 0.0015);    /* the rest without waiting, as waiting is not that exact */
+#endif
     double now = system_time();
     frame_time = last_time ? now - last_time : 1 / each_second;
     if (frame_time > 0.25) frame_time = 0.25;            /* after a pause, things do not jump */
