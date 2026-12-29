@@ -1,6 +1,6 @@
 # game
 
-What most 2D games need, for [Kurz](https://kurz-lang.github.io/kurz/): sprites with animations, levels made of blocks with walls, platforms and slopes, a camera that follows the player, enemies that find their way, sparks, menus, and an editor for levels. It is built on [window](../window) and [images](../images), which come with it.
+What most 2D games need, for [Kurz](https://kurz-lang.github.io/kurz/): sprites with animations, levels made of blocks with walls, platforms and slopes, controls that feel right, a camera that follows the player, enemies that find their way, hills far away, sparks, menus, and an editor for levels. It is built on [window](../window) and [images](../images), which come with it.
 
 ```
 kurz install game
@@ -25,12 +25,7 @@ coins := level.take("o").map(place => new_sprite([picture_of(new_image(6, 6, "ye
 camera := Camera()
 
 while window.next():
-    hero.speed_x = 0
-    if window.is_held("left"): hero.speed_x = -80
-    if window.is_held("right"): hero.speed_x = 80
-    if window.was_pressed("up") and hero.is_on_ground: hero.speed_y = -260
-    hero.speed_y += 800 * window.seconds()
-    hero.move_in(level, window.seconds())
+    hero.run_with_keys(window, level)
     coins = coins.where(not it.touches(hero))
 
     camera.follow(hero, level, window)
@@ -40,7 +35,7 @@ while window.next():
     hero.draw(window, camera)
 ```
 
-[example.kurz](example.kurz) is a whole game: a fox, coins, slimes to jump on, a level wider than the window, and a flag at the end. It needs no picture files.
+[example.kurz](example.kurz) is a whole game: a fox, coins, slimes to jump on, a level wider than the window, and a flag at the end. It needs no picture files. Two short ones are in the [example programs](https://github.com/kurz-lang/examples/tree/main/games): `hop.kurz`, a platform game, and `rocks.kurz`, a ship that turns to the mouse and shoots.
 
 **Pictures**
 
@@ -51,6 +46,8 @@ while window.next():
 | `pixel_art("""...""", {r = "red"})` | A picture drawn with letters; each has a color, and others are see-through |
 | `picture_of(image)` | A picture from an `Image` of the library images, such as `new_image(16, 16, "green")` |
 | `picture.draw(window, x, y, mirrored = false, size = 1)` | Draws it |
+| `picture.draw_behind(window, camera, 0.2, y)` | Draws it beside itself over the whole width, for hills and clouds. With 0.2 it passes at a fifth of the speed of the level, so it looks far away |
+| `picture.at_angle(45)` | The same picture turned clockwise, to the nearest 5 degrees |
 
 **Sprites**
 
@@ -61,6 +58,9 @@ while window.next():
 | `sprite.width`, `.height` | The size of what can touch; make it less than the picture if that feels fairer |
 | `sprite.move(seconds)` | Moves by its speed, through everything |
 | `sprite.move_in(level, seconds)` | Moves and stops at walls; then `sprite.is_on_ground` and `sprite.is_at_wall` say what it met |
+| `sprite.run_with_keys(window, level, speed = 100, jump = 50, gravity = 800)` | The whole movement of a hero, instead of `move_in`: the arrows, space or a gamepad. `jump` is how many pixels high; it is lower when the key is let go, and counts a little too early or too late |
+| `sprite.patrol(level, speed, seconds)` | For enemies, instead of `move_in`: walks, and turns around at walls and where the ground ends |
+| `sprite.angle`, `sprite.turn_to(x, y)`, `sprite.fly(speed)` | For ships and arrows, with a picture that looks to the right: how far it is turned in degrees, turns it to a place such as the mouse, and sets its speed in that direction, which `move` then uses. What touches is still the upright box |
 | `sprite.walk(way, speed, seconds)` | Goes along a way from `level.path`; whether it is still on its way |
 | `sprite.touches(other)`, `sprite.has(x, y)` | Whether two sprites touch, and whether a place, such as the mouse, is in it |
 | `sprite.add_animation("run", sheet[4..7], 10)`, `sprite.play("run")` | Animations by name; `play` can be called for every picture of the game. The one from `new_sprite` is `"normal"` |
@@ -82,7 +82,7 @@ The left and right ends of a level are walls. Above and below there is nothing, 
 
 **Camera**
 
-`camera := Camera()`, then `camera.follow(hero, level, window)` for each picture keeps the hero in the middle and shows nothing outside of the level. Without `follow`, `camera.x` and `camera.y` are yours to set.
+`camera := Camera()`, then `camera.follow(hero, level, window)` for each picture keeps the hero in the middle and shows nothing outside of the level. `Camera(speed = 6)` comes after the hero softly, and `camera.shake(3, 0.3)` shakes the picture by up to 3 pixels for 0.3 seconds. Without `follow`, `camera.x` and `camera.y` are yours to set.
 
 **Sparks and menus**
 

@@ -9,10 +9,37 @@ model Picture:
     height: int
     pixels: [int]
     turned: [int] = []      # the same mirrored, made when it is needed first
+    angles: {int: Picture} = {}     # and at the angles that were needed so far
 
     draw(window: Window, x: float, y: float, mirrored = false, size = 1) =
         if mirrored and not turned: turned = Image(width, height, pixels).mirrored().pixels
         window.draw(if mirrored: turned else: pixels, width, x, y, size)
+
+    # The same picture turned around its middle, clockwise, to the nearest 5 degrees. It is a square with room for all corners.
+    at_angle(degrees: float): Picture =
+        angle := round(degrees / 5) * 5 % 360
+        if angle == 0: return self
+        if angle not in angles:
+            side := ceil(sqrt(width * width + height * height))
+            found := [0] * (side * side * 4)
+            right, down := cos(angle * PI / 180), sin(angle * PI / 180)
+            for row in 0..<side:
+                for column in 0..<side:
+                    x, y := column + 0.5 - side / 2, row + 0.5 - side / 2
+                    from_x := floor(x * right + y * down + width / 2)
+                    from_y := floor(y * right - x * down + height / 2)
+                    if 0 <= from_x < width and 0 <= from_y < height:
+                        for part in 0..3: found[(row * side + column) * 4 + part] = pixels[(from_y * width + from_x) * 4 + part]
+            angles[angle] = Picture(side, side, found)
+        angles[angle]
+
+    # Beside each other over the whole width, for hills and clouds: with a distance of 0.2 they pass at a fifth of the speed
+    # of the level, so they look far away
+    draw_behind(window: Window, camera: Camera, distance: float, y: float) =
+        left := -(round(camera.x * distance) % width)
+        while left < window.width:
+            self.draw(window, left, y)
+            left += width
 
 picture_of(image: Image) = Picture(image.width, image.height, image.pixels)
 open_picture(path: text) = picture_of(open_image(path))
@@ -63,6 +90,10 @@ model Sprite:
     animations: {text: Animation} = {}
     playing = ""
     time: float = 0         # since the animation started
+    angle: float = 0        # in degrees, clockwise: how far the picture is turned
+    since_jump: float = 1   # these three are for run_with_keys: seconds since jump was pressed, and since it left the ground
+    since_ground: float = 1
+    is_jumping = false
 
     # hero.add_animation("run", sheet[4..7], 10)
     add_animation(name: text, pictures: [Picture], pictures_a_second: float = 8, loops = true) =
@@ -105,6 +136,46 @@ model Sprite:
             if speed_x != 0: move_sideways(level, speed_x * seconds / steps)
             if speed_y != 0: move_down(level, speed_y * seconds / steps)
             if level.slopes: self.stand_on_slope(level, was_on_ground)
+
+    # Controls for a game with jumps: the arrows, space or a gamepad. It gets fast and stops within a moment. A jump counts
+    # a little too early or too late, and is lower when the key is let go. speed: pixels a second, jump: pixels upwards
+    run_with_keys(window: Window, level: Level, speed: float = 100, jump: float = 50, gravity: float = 800) =
+        seconds := min(window.seconds(), 0.05)
+        way := window.stick_x()
+        if window.is_held("left") or window.is_held("pad_left"): way = -1.0
+        if window.is_held("right") or window.is_held("pad_right"): way = 1.0
+        change := speed * (if is_on_ground: 10 else: 7) * seconds
+        speed_x = if speed_x < way * speed: min(way * speed, speed_x + change) else: max(way * speed, speed_x - change)
+        if way != 0: faces_left = way < 0
+        keys := ["up", "space", "pad_a"]
+        since_jump = if keys.any(window.was_pressed(it)): 0 else: since_jump + seconds
+        since_ground = if is_on_ground: 0 else: since_ground + seconds
+        fastest := sqrt(2 * gravity * jump)
+        if since_jump < 0.12 and since_ground < 0.09:
+            speed_y = -fastest
+            since_jump, since_ground, is_jumping = 1.0, 1.0, true
+        if speed_y >= 0: is_jumping = false
+        if is_jumping and speed_y < -fastest * 0.4 and not keys.any(window.is_held(it)): speed_y = -fastest * 0.4
+        speed_y = min(gravity / 2, speed_y + gravity * seconds)
+        self.move_in(level, seconds)
+
+    # For enemies: walks, and turns around at walls and before the ground ends
+    patrol(level: Level, speed: float, seconds: float, gravity: float = 800) =
+        speed_x = if faces_left: -speed else: speed
+        speed_y = min(gravity / 2, speed_y + gravity * seconds)
+        self.move_in(level, seconds)
+        ahead, feet := (if faces_left: x - 1 else: x + width), y + height
+        if is_at_wall or is_on_ground and not level.has_ground(ahead, feet): faces_left = not faces_left
+
+    # Turns the picture, which should look to the right, to a place such as the mouse
+    turn_to(to_x: float, to_y: float) =
+        faces_left = false
+        angle = game_angle(to_x - x - width / 2, to_y - y - height / 2)
+
+    # Sets the speed to where the sprite is turned, for ships and arrows
+    fly(speed: float) =
+        speed_x = cos(angle * PI / 180) * speed
+        speed_y = sin(angle * PI / 180) * speed
 
     # On a slope, the middle of the feet is on its surface. Who walks down a slope stays on it, and does not hop.
     stand_on_slope(level: Level, was_on_ground: bool) =
@@ -173,7 +244,13 @@ model Sprite:
     # The picture stands on the same ground as the sprite, and in its middle
     draw(window: Window, camera = Camera()) =
         shown := self.picture()
-        shown.draw(window, x - camera.x + (width - shown.width) / 2, y - camera.y + height - shown.height, faces_left)
+        left, top := x - camera.x + (width - shown.width) / 2, y - camera.y + height - shown.height
+        if angle != 0:
+            tilted := shown.at_angle(if faces_left: -angle else: angle)
+            left -= (tilted.width - shown.width) / 2
+            top -= (tilted.height - shown.height) / 2
+            shown = tilted
+        if left < window.width and top < window.height and left + shown.width > 0 and top + shown.height > 0: shown.draw(window, left, top, faces_left)
 
 # A sprite with one picture, or with one animation called "normal"
 new_sprite(pictures: [Picture], x: float, y: float, pictures_a_second: float = 8): Sprite =
@@ -182,6 +259,16 @@ new_sprite(pictures: [Picture], x: float, y: float, pictures_a_second: float = 8
     sprite.add_animation("normal", pictures, pictures_a_second)
     sprite.play("normal")
     sprite
+
+# The direction of (x, y) in degrees: 0 is to the right, 90 down
+game_angle(x: float, y: float): float =
+    if x == 0 and y == 0: return 0.0
+    far := sqrt(x * x + y * y)
+    part := y / (abs(x) + abs(y))
+    found := (if x < 0: 2 - part else: part) * PI / 2      # at most 5 degrees wrong; each step makes it far more exact
+    for i in 1..3: found += (y * cos(found) - x * sin(found)) / far
+    degrees := found * 180 / PI
+    if degrees > 180: degrees - 360 else: degrees
 
 # The last block that something reaches which ends at this place
 game_last(end: float, size: int): int = ceil(end / size) - 1
@@ -228,6 +315,9 @@ model Level:
     has_platform(x: float, box_width: float, row: int): bool =
         if not platforms or row < 0 or row >= rows.length: return false
         (max(0, floor(x / size))..min(rows[row].length - 1, game_last(x + box_width, size))).any(rows[row][it] in platforms)
+
+    # Whether there is something to stand on at this place: ground, a platform or a slope
+    has_ground(at_x: float, feet: float): bool = self.is_solid(at_x, feet, 1, 1) or self.has_platform(at_x, 1, floor(feet / size)) or slopes != "" and self.slope_under(at_x, feet) >= 0
 
     # How high the ground of the slope at this place is, or -1 if there is none. The feet can be just under the slope.
     slope_under(at_x: float, feet: float): float =
@@ -301,11 +391,34 @@ new_level(drawing: text, pictures: {text: Picture}, size = 16, solid = "#", plat
 model Camera:
     x: float = 0
     y: float = 0
+    speed: float = 0        # how fast it comes after the sprite: 0 is at once, 5 is softly
+    true_x: float = 0       # where it is without shaking, and not rounded
+    true_y: float = 0
+    has_started = false
+    strength: float = 0     # of the shaking, in pixels
+    shakes_for: float = 0
 
     # Puts the sprite in the middle, but shows nothing outside of the level
     follow(sprite: Sprite, level: Level, window: Window) =
-        x = game_between(sprite.x + sprite.width / 2, window.width, level.width)
-        y = game_between(sprite.y + sprite.height / 2, window.height, level.height)
+        goal_x := game_between(sprite.x + sprite.width / 2, window.width, level.width)
+        goal_y := game_between(sprite.y + sprite.height / 2, window.height, level.height)
+        part := if speed <= 0 or not has_started: 1.0 else: 1 - exp(-speed * window.seconds())
+        has_started = true
+        true_x += (goal_x - true_x) * part
+        true_y += (goal_y - true_y) * part
+        if part == 1: true_x, true_y = goal_x, goal_y
+        x, y = true_x, true_y
+        if part < 1: x, y = float(round(x)), float(round(y))
+        if shakes_for > 0:
+            shakes_for -= window.seconds()
+            far := max(1, round(strength))
+            if level.width > window.width: x = max(0.0, min(float(level.width - window.width), x + random(-far, far)))
+            if level.height > window.height: y = max(0.0, min(float(level.height - window.height), y + random(-far, far)))
+
+    # For an explosion or a hard landing: camera.shake(3, 0.3)
+    shake(pixels: float, seconds: float) =
+        strength = pixels
+        shakes_for = seconds
 
 # Where to start so that middle is in the middle. A level that is smaller than the window is shown in the middle.
 game_between(middle: float, seen: int, all: int): float =
@@ -449,6 +562,115 @@ test "walls, ground and ceilings":
     s.speed_x, s.speed_y = -100000.0, -100000.0
     s.move_in(level, 1)
     check(s.x == 10 and s.y == 10 and s.is_at_wall and not s.is_on_ground)
+
+test "turned pictures":
+    arrow := pixel_art("...r\nbbbr\n...r", {r = "red", b = "blue"})
+    check(arrow.at_angle(0) == arrow and arrow.at_angle(358) == arrow and arrow.at_angle(90).width == 5)
+    test_window()
+    w := open_window("test", 21, 21)
+    s := new_sprite([arrow], 8, 9)
+    shown(angle, faces_left) =
+        s.angle = angle
+        s.faces_left = faces_left
+        w.clear("black")
+        s.draw(w)
+        [(20, 10), (10, 20), (0, 10), (10, 0)].map(place => (0..<21).sum(i => (0..<21).sum(j => int(w.color(i, j) == "#ff0000") * ((i - 10) * (place[0] - 10) + (j - 10) * (place[1] - 10)))))
+    for faces_left in [false, true]:
+        for (i, angle) in [(0, 0.0), (1, 90.0), (2, 180.0), (3, 270.0), (3, -90.0)]:
+            sums := shown(angle, faces_left)
+            want := if faces_left: (i + 2) % 4 else: i          # a picture that looks to the left is turned from there
+            check(sums[want] == sums.max() and sums[want] > 0, "{angle} {faces_left} {sums}")
+    s.angle = 0
+    s.turn_to(10, 100)
+    check(abs(s.angle - 90) < 0.001)
+    s.fly(50)
+    check(abs(s.speed_x) < 0.001 and abs(s.speed_y - 50) < 0.001)
+    s.turn_to(-90, 10.5)
+    check(abs(abs(s.angle) - 180) < 0.001)
+    for i in -179..180: check(abs(game_angle(cos(i * PI / 180) * 7, sin(i * PI / 180) * 7) - i) < 0.000001, "{i}")
+    w.close()
+
+test "running and jumping with keys":
+    test_window()
+    w := open_window("test", 60, 60)
+    level := new_level("\n          \n          \n          \n          \n          \n          \n          \n          \n######    \n", {}, size = 10)
+    check(w.next())
+    jump_height(frames) =
+        s := Sprite(5, 70, 10, 10)
+        for i in 1..5:
+            s.run_with_keys(w, level)
+            check(w.next())
+        check(s.is_on_ground and s.y == 70)
+        highest := s.y
+        press("up")
+        for i in 1..60:
+            if i == frames: release("up")
+            s.run_with_keys(w, level)
+            highest = min(highest, s.y)
+            check(w.next())
+        check(s.is_on_ground and s.y == 70, "back on the ground: {s.y}")
+        70 - highest
+    high, low := jump_height(50), jump_height(3)
+    check(high > 42 and high < 52 and low > 3 and low < high / 2, "{high} {low}")
+    s := Sprite(5, 70, 10, 10)
+    press("right")
+    for i in 1..30:
+        s.run_with_keys(w, level)
+        check(w.next())
+    check(s.x > 30 and s.speed_x == 100 and not s.faces_left, "{s.x} {s.speed_x}")
+    release("right")
+    for i in 1..30:
+        s.run_with_keys(w, level)
+        check(w.next())
+    check(s.speed_x == 0)
+    w.close()
+
+test "enemies that turn around":
+    level := new_level("\n          \n          \n#   --    \n#######  #\n", {}, size = 10, platforms = "-")
+    s := Sprite(20, 20, 8, 10)
+    places: [float] = []
+    for i in 1..1200:
+        s.patrol(level, 30, 1 / 60)
+        places.add(s.x)
+        check(s.is_on_ground and s.y == 20)
+    check(abs(places.min() - 10) < 1 and abs(places.max() - 62) < 1.5, "{places.min()} {places.max()}")
+    t := Sprite(42, 9, 8, 10)
+    places = []
+    for i in 1..600:
+        t.patrol(level, 30, 1 / 60)
+        places.add(t.x)
+    check(t.y == 10 and places.min() > 38 and places.max() < 53, "{places.min()} {places.max()} {t.y}")
+
+test "a camera that is soft, one that shakes, and hills":
+    test_window()
+    w := open_window("test", 20, 10)
+    block := picture_of(new_image(10, 10, "red"))
+    level := new_level((("#" * 20) + "\n") * 5, {"#" = block}, size = 10)
+    s := Sprite(100, 20, 4, 4)
+    camera := Camera(speed = 5)
+    check(w.next())
+    camera.follow(s, level, w)
+    check(camera.x == 92 and camera.y == 17)
+    s.x = 150.0
+    camera.follow(s, level, w)
+    check(camera.x > 92 and camera.x < 142)
+    for i in 1..200:
+        check(w.next())
+        camera.follow(s, level, w)
+    check(camera.x == 142, "{camera.x}")
+    camera.shake(2, 0.2)
+    seen: [float] = []
+    for i in 1..60:
+        check(w.next())
+        camera.follow(s, level, w)
+        seen.add(camera.x)
+    check(seen.any(it != 142) and seen.all(abs(it - 142) <= 2) and seen[-1] == 142)
+    hills := pixel_art("rg", {r = "red", g = "green"})
+    camera.x = 6.0
+    w.clear("black")
+    hills.draw_behind(w, camera, 0.5, 3)
+    check(w.color(0, 3) == w.color(18, 3) and w.color(0, 3) != w.color(1, 3) and w.color(19, 3) == w.color(1, 3) and w.color(0, 3) != "#ff0000")
+    w.close()
 
 test "standing, and falling off an edge":
     level := new_level("     \n     \n##   ", {}, size = 10)
