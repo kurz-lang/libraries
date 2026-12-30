@@ -1043,8 +1043,8 @@ test "maps from Tiled: solid layers, slopes and mistakes":
 
 test "lifts":
     level := new_level("          \n          \n          \n          \n          \n          \n#   #     ", {}, size = 10)
-    plank := picture_of(new_image(20, 4, "red"))
-    lift := level.add_lift(plank, [(10, 40), (60, 40)], 50, 0.5)
+    board := picture_of(new_image(20, 4, "red"))
+    lift := level.add_lift(board, [(10, 40), (60, 40)], 50, 0.5)
     for i in 1..60: level.move_lifts(1 / 60)
     check(abs(lift.x - 60) < 0.001 and lift.y == 40)
     for i in 1..30: level.move_lifts(1 / 60)
@@ -1056,7 +1056,7 @@ test "lifts":
     # who stands on it goes along, sideways and up and down, at any speed
     for (way, speed) in [([(10.0, 50.0), (60.0, 50.0)], 40), ([(30.0, 50.0), (30.0, 15.0)], 40), ([(10.0, 50.0), (60.0, 15.0), (10.0, 15.0)], 300), ([(30.0, 50.0), (30.0, 15.0)], 900)]:
         level.lifts = []
-        lift = level.add_lift(plank, way, speed)
+        lift = level.add_lift(board, way, speed)
         s := Sprite(way[0][0] + 5, way[0][1] - 10, 8, 10)
         s.speed_y = 13.0
         s.move_in(level, 1 / 60)
@@ -1068,7 +1068,7 @@ test "lifts":
             check(s.is_on_ground and abs(s.y - (lift.y - 10)) < 0.001 and abs(s.x - lift.x - 5) < 0.001, "{way} {i}: {s.x} {s.y}, {lift.x} {lift.y}")
     # it can jump up through one, fall off its end, and a wall holds it back
     level.lifts = []
-    lift = level.add_lift(plank, [(30, 40)])
+    lift = level.add_lift(board, [(30, 40)])
     s := Sprite(35, 45, 8, 10, speed_y = -200)
     s.move_in(level, 0.1)
     check(abs(s.y - 25) < 0.001 and s.lift == nothing)
@@ -1080,7 +1080,7 @@ test "lifts":
     s.move_in(level, 0.1)
     check(not s.is_on_ground and s.y == 31 and s.lift == nothing)
     walls := new_level("      \n     #\n      ", {}, size = 10)
-    lift = walls.add_lift(plank, [(0, 20), (40, 20)], 60)
+    lift = walls.add_lift(board, [(0, 20), (40, 20)], 60)
     s = Sprite(5, 10, 8, 10)
     for i in 1..40:
         walls.move_lifts(1 / 60)
@@ -1088,7 +1088,7 @@ test "lifts":
         s.move_in(walls, 1 / 60)
         check(s.is_on_ground and s.x <= 42)
     check(s.x == 42 and s.y == 10, "{s.x} {s.y}")
-    check((try: level.add_lift(plank, [(1, 1), (1, 1)]).x catch: -1) == -1)
+    check((try: level.add_lift(board, [(1, 1), (1, 1)]).x catch: -1) == -1)
 
 test "ladders":
     test_window()
