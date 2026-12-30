@@ -1,6 +1,6 @@
 # game
 
-What most 2D games need, for [Kurz](https://kurz-lang.github.io/kurz/): sprites with animations, levels made of blocks with walls, platforms and slopes, controls that feel right, a camera that follows the player, enemies that find their way, hills far away, sparks, menus, and an editor for levels. It is built on [window](../window) and [images](../images), which come with it.
+What most 2D games need, for [Kurz](https://kurz-lang.github.io/kurz/): sprites with animations, levels made of blocks with walls, platforms and slopes, maps from the editor Tiled, controls that feel right, a camera that follows the player, enemies that find their way, hills far away, sparks, menus, and an editor for levels. It is built on [window](../window) and [images](../images), which come with it.
 
 ```
 kurz install game
@@ -79,6 +79,31 @@ while window.next():
 | `level.width`, `level.height`, `level.draw(window, camera)` | |
 
 The left and right ends of a level are walls. Above and below there is nothing, so whoever falls into a gap has `sprite.y > level.height`.
+
+**Maps from Tiled**
+
+[Tiled](https://www.mapeditor.org) is a free editor for larger levels, with tiles from a picture and several layers. Save the map as `.tmj`, and open it with one line:
+
+```
+level := open_map("maps/meadow.tmj")
+start := level.objects.where(it.name == "hero")[0]
+hero := new_sprite(pictures, start.x, start.y)
+```
+
+It is a level like any other, for `move_in`, `run_with_keys`, `patrol`, `path` and the camera. The class of a tile (in the tileset) or of a whole layer says what it does:
+
+| Class | |
+|---|---|
+| `solid` | Stops sprites |
+| `platform` | Stops them only from above |
+| `slope_up`, `slope_down` | For tiles: a slope that goes up or down to the right |
+| `front` | For layers: `level.draw_front(window, camera)` draws them, after the hero |
+
+`level.objects` are the things that you put on the map: each has `name`, `kind` (its class), `x`, `y`, `width`, `height`, and `picture` if it is a tile. Hidden layers and objects are left out. Animated and flipped tiles, layers with a picture, and the parallax factor of layers work. `level.change(x, y, " ")` takes a solid tile away.
+
+These do not work, and `open_map` says so: infinite maps, maps that are not orthogonal, tiles that are not square, tilesets in `.tsx` files (embed them in the map, or export them as `.tsj`), and layer formats other than CSV. Opacity and tints are ignored.
+
+[tiled_meadow.kurz](https://github.com/kurz-lang/examples/blob/main/games/tiled_meadow.kurz) is an example with its map.
 
 **Camera**
 

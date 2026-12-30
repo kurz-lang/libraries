@@ -283,6 +283,10 @@ model Level:
     slopes: text            # two letters: a slope that goes up to the right, and one that goes down to the right
     width: int              # of the whole level, in pixels
     height: int
+    layers: [MapLayer] = []         # these are only for a level from open_map: what is drawn, from the back to the front
+    tiles: {int: MapTile} = {}
+    objects: [MapObject] = []
+    time: float = 0                 # for animated tiles
 
     # The letter of a block by its column and row, or "" outside
     block(column: int, row: int): text = if 0 <= row < rows.length and 0 <= column < rows[row].length: rows[row][column] else: ""
@@ -292,7 +296,13 @@ model Level:
 
     change(x: float, y: float, letter: text) =
         column, row := floor(x / size), floor(y / size)
-        if self.block(column, row) != "": rows[row][column] = letter
+        if self.block(column, row) == "": return
+        rows[row][column] = letter
+        if letter != " ": return
+        for layer in layers:                        # what was solid there also disappears from a map
+            if layer.tiles:
+                place := row * layer.columns + column
+                if layer.kind in ["solid", "platform"] or layer.tiles[place] > 0 and tiles[layer.tiles[place] & TILE_NUMBER].kind != "": layer.tiles[place] = 0
 
     # Where a letter is, in pixels, and empties those blocks: for coins, enemies and the start, which then become sprites
     take(letter: text): [(float, float)] =
@@ -371,11 +381,54 @@ model Level:
 
     # Only the blocks that can be seen
     draw(window: Window, camera = Camera()) =
+        if layers:
+            time += window.seconds()
+            self.draw_layers(window, camera, false)
+            return
         left, top := round(camera.x), round(camera.y)
         for row in max(0, top // size)..min(rows.length - 1, (top + window.height) // size):
             for column in max(0, left // size)..min(rows[row].length - 1, (left + window.width) // size):
                 letter := rows[row][column]
                 if letter in pictures: pictures[letter].draw(window, column * size - left, row * size - top)
+
+    # The layers of a map with the class "front", which are drawn after the hero
+    draw_front(window: Window, camera = Camera()) = self.draw_layers(window, camera, true)
+
+    draw_layers(window: Window, camera: Camera, in_front: bool) =
+        for layer in layers:
+            if (layer.kind == "front") != in_front: continue
+            left, top := round(camera.x * layer.speed_x - layer.x), round(camera.y * layer.speed_y - layer.y)
+            for picture in layer.pictures:
+                if layer.repeats: picture.draw_behind(window, Camera(float(left)), 1, -top)
+                else: picture.draw(window, -left, -top)
+            if not layer.tiles: continue
+            # Pictures that are larger than a block reach up and to the right
+            for row in max(0, top // size)..min(rows.length - 1, (top + window.height + layer.reach) // size):
+                for column in max(0, (left - layer.reach) // size)..min(layer.columns - 1, (left + window.width) // size):
+                    number := layer.tiles[row * layer.columns + column]
+                    if number == 0: continue
+                    picture := self.tile_picture(number)
+                    picture.draw(window, column * size - left, (row + 1) * size - picture.height - top)
+
+    # The picture of a tile now. The highest bits of its number say how it is flipped.
+    tile_picture(number: int): Picture =
+        tile := tiles[number & TILE_NUMBER]
+        if tile.frames:
+            at := floor(time * 1000) % tile.frames.sum(it[1])
+            for (other, milliseconds) in tile.frames:
+                if at < milliseconds:
+                    if other in tiles: tile = tiles[other]
+                    break
+                at -= milliseconds
+        flips := number >> 29
+        if flips == 0: return tile.picture
+        if flips not in tile.flipped:
+            image := Image(tile.picture.width, tile.picture.height, tile.picture.pixels)
+            if flips & 1 != 0: image = image.turned().mirrored()                # over the diagonal, then to the sides, then up
+            if flips & 4 != 0: image = image.mirrored()
+            if flips & 2 != 0: image = image.turned().turned().mirrored()
+            tile.flipped[flips] = picture_of(image)
+        tile.flipped[flips]
 
 # A level drawn with letters, one line for each row of blocks. pictures says how the letters look: they all have the
 # size of a block, and higher or wider ones reach over the blocks to the right and below.
@@ -386,6 +439,115 @@ new_level(drawing: text, pictures: {text: Picture}, size = 16, solid = "#", plat
     columns := lines.max(it.length).length
     rows := lines.map(line => (line + " ".repeat(columns - line.length)).characters())
     Level(rows, size, pictures, solid.replace(" ", ""), platforms.replace(" ", ""), slopes, columns * size, rows.length * size)
+
+# Maps from Tiled (mapeditor.org), a free editor for levels. It saves them as JSON when their name ends with .tmj.
+TILE_NUMBER :: 0x1FFFFFFF       # the other bits of a tile's number say how it is flipped
+
+model MapLayer:
+    kind: text                  # solid, platform, front or ""
+    columns: int
+    tiles: [int]                # the number of the tile in each block, 0 for none
+    pictures: [Picture] = []    # one for a layer that is a picture
+    x: float = 0
+    y: float = 0
+    speed_x: float = 1          # of the camera
+    speed_y: float = 1
+    repeats = false
+    reach = 0                   # how much larger than a block its largest picture is
+
+model MapTile:
+    picture: Picture
+    kind: text                  # solid, platform, slope_up, slope_down or ""
+    frames: [(int, int)]        # the number of a tile and how many milliseconds it is shown, if it is animated
+    flipped: {int: Picture} = {}
+
+# Something that was put on the map, such as the start, a coin or an enemy: its name and class in Tiled, and its place
+model MapObject:
+    name: text
+    kind: text
+    x: float
+    y: float
+    width: float
+    height: float
+    picture: Picture or nothing = nothing
+
+# What the files hold, as far as it is used here
+model TiledFrame(duration: int, tileid: int)
+model TiledTile(id: int, type: text = "", image: text = "", animation: [TiledFrame] = [])
+model TiledSet(firstgid: int = 0, source: text = "", image: text = "", tilewidth: int = 0, tileheight: int = 0, tilecount: int = 0, columns: int = 0, margin: int = 0, spacing: int = 0, tiles: [TiledTile] = [])
+model TiledThing(name: text = "", type: text = "", x: float = 0, y: float = 0, width: float = 0, height: float = 0, gid: int = 0, visible: bool = true)
+model TiledLayer(type: text, name: text = "", class: text = "", width: int = 0, data: [int] = [], objects: [TiledThing] = [], layers: [TiledLayer] = [], image: text = "", repeatx: bool = false, offsetx: float = 0, offsety: float = 0, parallaxx: float = 1, parallaxy: float = 1, visible: bool = true)
+model TiledMap(width: int, height: int, tilewidth: int, tileheight: int, layers: [TiledLayer], tilesets: [TiledSet])
+model TiledKind(orientation: text = "", infinite: bool = false, layers: [TiledFormat] = [])
+model TiledFormat(encoding: text = "csv", layers: [TiledFormat] = [])
+
+game_folder(path: text): text =
+    parts := path.replace("\\", "/").split("/")
+    parts[..<parts.length - 1].map("{it}/").join("")
+
+is_packed_map(layers: [TiledFormat]): bool = layers.any(it.encoding != "csv" or is_packed_map(it.layers))
+
+# A level from a file of Tiled. A tile or a whole layer with the class "solid" stops sprites, "platform" only from above,
+# and tiles with "slope_up" and "slope_down" are slopes. Layers with the class "front" are drawn by draw_front.
+open_map(path: text): Level =
+    if not path.lower().ends_with(".tmj") and not path.lower().ends_with(".json"): fail("{path}: in Tiled, save the map as .tmj")
+    words := read(path)
+    kind := from_json(words, TiledKind)
+    if kind.orientation != "orthogonal": fail("{path}: only orthogonal maps can be opened, and this one is {kind.orientation}")
+    if kind.infinite: fail("{path}: this map is infinite; turn that off in Tiled, under Map > Map Properties")
+    if is_packed_map(kind.layers): fail("{path}: in Tiled, set the Tile Layer Format to CSV, under Map > Map Properties")
+    map := from_json(words, TiledMap)
+    if map.tilewidth != map.tileheight: fail("{path}: the tiles of a map need to be square, not {map.tilewidth} by {map.tileheight}")
+    level := Level((0..<map.height).map([" "] * map.width), map.tilewidth, {}, "#", "-", "/\\", map.width * map.tilewidth, map.height * map.tilewidth)
+    for set in map.tilesets: open_tiles(level, set, game_folder(path))
+    add_layers(level, map.layers, game_folder(path), 0, 0)
+    level
+
+open_tiles(level: Level, set: TiledSet, folder: text) =
+    first, place := set.firstgid, folder
+    if set.source != "":
+        if set.source.ends_with(".tsx"): fail("{folder}{set.source}: in Tiled, embed this tileset in the map, or export it as .tsj and use that one")
+        source := set.source
+        set = from_json(read(folder + source), TiledSet)
+        place = folder + game_folder(source)
+    special := set.tiles.by(.id)
+    pictures: {int: Picture} = {}
+    if set.image != "":
+        sheet := open_image(place + set.image)
+        for i in 0..<set.tilecount:
+            pictures[i] = picture_of(sheet.cut(set.margin + i % set.columns * (set.tilewidth + set.spacing), set.margin + i // set.columns * (set.tileheight + set.spacing), set.tilewidth, set.tileheight))
+    for tile in set.tiles:
+        if tile.image != "": pictures[tile.id] = open_picture(place + tile.image)
+    for id, picture in pictures:
+        kind := if id in special: special[id].type else: ""
+        frames := if id in special: special[id].animation.map((first + it.tileid, it.duration)) else: []
+        level.tiles[first + id] = MapTile(picture, kind, frames)
+
+add_layers(level: Level, layers: [TiledLayer], folder: text, x: float, y: float) =
+    letters := {solid = "#", platform = "-", slope_up = "/", slope_down = "\\"}
+    for layer in layers:
+        if not layer.visible: continue
+        left, top := x + layer.offsetx, y + layer.offsety
+        if layer.type == "group": add_layers(level, layer.layers, folder, left, top)
+        if layer.type == "imagelayer" and layer.image != "":
+            level.layers.add(MapLayer(layer.class, 0, [], [open_picture(folder + layer.image)], left, top, layer.parallaxx, layer.parallaxy, layer.repeatx))
+        if layer.type == "tilelayer":
+            reach := 0
+            for i, number in layer.data:
+                if number == 0: continue
+                tile := level.tiles[number & TILE_NUMBER]
+                reach = max(reach, tile.picture.width - level.size, tile.picture.height - level.size)
+                letter := letters.get(if tile.kind != "": tile.kind else: layer.class, "")
+                if letter != "": level.rows[i // layer.width][i % layer.width] = letter
+            level.layers.add(MapLayer(layer.class, layer.width, layer.data, [], left, top, layer.parallaxx, layer.parallaxy, reach = reach))
+        for thing in layer.objects:
+            if not thing.visible: continue
+            place := MapObject(thing.name, thing.type, left + thing.x, top + thing.y, thing.width, thing.height)
+            if thing.gid != 0:                      # a tile that was put there stands on its place
+                place.picture = level.tile_picture(thing.gid)
+                place.y -= thing.height
+                if place.kind == "": place.kind = level.tiles[thing.gid & TILE_NUMBER].kind
+            level.objects.add(place)
 
 # Which part of the world is seen: give it to draw
 model Camera:
@@ -671,6 +833,87 @@ test "a camera that is soft, one that shakes, and hills":
     hills.draw_behind(w, camera, 0.5, 3)
     check(w.color(0, 3) == w.color(18, 3) and w.color(0, 3) != w.color(1, 3) and w.color(19, 3) == w.color(1, 3) and w.color(0, 3) != "#ff0000")
     w.close()
+
+save_map(name: text, layers: text, tiles: text, more = "", size = 4) =
+    write("cache/maps/{name}.tmj", "\{\"width\": {size}, \"height\": 3, \"tilewidth\": 4, \"tileheight\": 4, \"orientation\": \"orthogonal\", \"version\": \"1.10\"{more}, \"layers\": [{layers}], \"tilesets\": [{tiles}]}")
+
+open_wrong(name: text): text =
+    try:
+        ignored := open_map("cache/maps/{name}")
+        return "opened"
+    catch problem: return problem
+
+test "maps from Tiled":
+    made := [make_folder("cache"), make_folder("cache/maps"), make_folder("cache/maps/sets")]
+    # tiles of 4 x 4 with a margin of 1 and 2 between them: red with a white dot in its upper left corner, blue, green
+    sheet := new_image(18, 6)
+    for i, color in ["red", "blue", "green"]: sheet.box(1 + i * 6, 1, 4, 4, color)
+    sheet.dot(1, 1, "white")
+    sheet.save("cache/maps/sets/sheet.png")
+    new_image(4, 8, "yellow").save("cache/maps/sets/tall.png")
+    new_image(8, 2, "purple").save("cache/maps/sky.png")
+    write("cache/maps/sets/two.tsj", "\{\"tilewidth\": 4, \"tileheight\": 8, \"tilecount\": 1, \"columns\": 0, \"tiles\": [\{\"id\": 5, \"image\": \"tall.png\", \"imagewidth\": 4, \"imageheight\": 8, \"type\": \"platform\"}]}")
+    embedded := "\{\"firstgid\": 1, \"image\": \"sets\\/sheet.png\", \"tilewidth\": 4, \"tileheight\": 4, \"tilecount\": 3, \"columns\": 3, \"margin\": 1, \"spacing\": 2, \"tiles\": [\{\"id\": 1, \"type\": \"solid\"}, \{\"id\": 2, \"animation\": [\{\"duration\": 100, \"tileid\": 2}, \{\"duration\": 50, \"tileid\": 0}]}]}"
+    both := embedded + ", \{\"firstgid\": 4, \"source\": \"sets/two.tsj\"}"
+    h, v, d := 0x80000000, 0x40000000, 0x20000000
+    ground := "\{\"type\": \"tilelayer\", \"name\": \"ground\", \"width\": 4, \"height\": 3, \"data\": [{1 + h}, {1 + v}, 0, {1 + h + d}, 0, 3, 9, 0, 2, 2, {1 + d}, {1 + v + d}], \"visible\": true, \"opacity\": 1}"
+    things := "\{\"type\": \"objectgroup\", \"offsetx\": 1, \"objects\": [\{\"name\": \"hero\", \"type\": \"start\", \"x\": 2.5, \"y\": 1, \"width\": 0, \"height\": 0, \"point\": true}, \{\"name\": \"\", \"type\": \"\", \"gid\": 2, \"x\": 4, \"y\": 8, \"width\": 4, \"height\": 4}]}"
+    sky := "\{\"type\": \"imagelayer\", \"image\": \"sky.png\", \"repeatx\": true, \"offsety\": 5, \"parallaxx\": 0.5}"
+    front := "\{\"type\": \"group\", \"layers\": [\{\"type\": \"tilelayer\", \"class\": \"front\", \"width\": 4, \"height\": 3, \"data\": [0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0]}, \{\"type\": \"tilelayer\", \"width\": 4, \"height\": 3, \"visible\": false, \"data\": [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]}]}"
+    save_map("whole", [sky, ground, things, front].join(", "), both)
+    level := open_map("cache/maps/whole.tmj")
+    # what stops sprites
+    check(level.width == 16 and level.height == 12 and level.size == 4)
+    check(level.rows.map(.join("")) == ["    ", "  -#", "##  "], "{level.rows}")
+    # objects
+    check(level.objects.length == 2 and level.objects[0].name == "hero" and level.objects[0].kind == "start" and level.objects[0].x == 3.5 and level.objects[0].y == 1)
+    check(level.objects[1].x == 5 and level.objects[1].y == 4 and level.objects[1].kind == "solid" and level.objects[1].picture.width == 4)
+    # what is drawn. The white dot shows how each tile is flipped
+    test_window()
+    w := open_window("test", 16, 12)
+    w.clear("black")
+    level.draw(w)
+    dots := (0..<4).map(column => (0..<16).where(w.color(column * 4 + it % 4, it // 4) == "#ffffff"))
+    check(dots == [[3], [12], [], [3]], "{dots}")
+    check(w.color(8, 8) == "#ffffff" and w.color(12, 11) == "#ffffff" and w.color(12, 8) == "#ff0000")
+    check(w.color(4, 4) == "#00a000" and w.color(8, 7) == "#ffff00", "{w.color(4, 4)} {w.color(8, 7)}")
+    check(w.color(0, 8) == "#0000ff" and w.color(12, 5) == "#8000c0" and w.color(12, 4) == "#000000" and w.color(0, 7) == "#000000")
+    level.draw_front(w)
+    check(w.color(12, 5) == "#0000ff")
+    # the animation
+    level.time = 0.12
+    w.clear("black")
+    level.draw(w)
+    check(w.color(5, 5) == "#ff0000" and w.color(4, 4) == "#ffffff")
+    # a block that breaks
+    level.change(1, 9, " ")
+    w.clear("black")
+    level.draw(w)
+    check(level.at(1, 9) == " " and w.color(0, 8) == "#000000" and w.color(4, 8) == "#0000ff")
+    level.change(13, 1, " ")
+    check(level.tiles.length == 4)
+    w.close()
+
+test "maps from Tiled: solid layers, slopes and mistakes":
+    made := [make_folder("cache"), make_folder("cache/maps")]
+    new_image(8, 4, "red").save("cache/maps/two.png")
+    set := "\{\"firstgid\": 1, \"image\": \"two.png\", \"tilewidth\": 4, \"tileheight\": 4, \"tilecount\": 2, \"columns\": 2, \"tiles\": [\{\"id\": 1, \"type\": \"slope_up\"}]}"
+    layer(class_name, numbers) = "\{\"type\": \"tilelayer\", \"class\": \"{class_name}\", \"width\": 4, \"height\": 3, \"data\": {numbers}}"
+    save_map("solid", layer("solid", "[0, 0, 0, 0, 0, 0, 2, 1, 1, 1, 1, 1]") + ", " + layer("platform", "[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]"), set)
+    level := open_map("cache/maps/solid.tmj")
+    check(level.rows.map(.join("")) == ["-   ", "  /#", "####"], "{level.rows}")
+    s := Sprite(0, 4, 2, 4)
+    for i in 1..200:
+        s.speed_x, s.speed_y = 10.0, s.speed_y + 5
+        s.move_in(level, 1 / 60)
+    check(s.x == 14 and s.y == 0 and s.is_on_ground, "{s.x} {s.y}")
+    save_map("endless", "", set, ", \"infinite\": true")
+    save_map("packed", "\{\"type\": \"group\", \"layers\": [\{\"type\": \"tilelayer\", \"encoding\": \"base64\", \"data\": \"AAAA\", \"width\": 4}]}", set)
+    save_map("xml", "", "\{\"firstgid\": 1, \"source\": \"a.tsx\"}")
+    check(open_wrong("endless.tmj").has("this map is infinite"))
+    check(open_wrong("packed.tmj").has("CSV"))
+    check(open_wrong("xml.tmj").has("embed this tileset"))
+    check(open_wrong("a.tmx").has("save the map as .tmj"))
 
 test "standing, and falling off an edge":
     level := new_level("     \n     \n##   ", {}, size = 10)
