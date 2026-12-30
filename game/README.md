@@ -1,6 +1,6 @@
 # game
 
-What most 2D games need, for [Kurz](https://kurz-lang.github.io/kurz/): sprites with animations, levels made of blocks with walls, platforms and slopes, maps from the editor Tiled, controls that feel right, a camera that follows the player, enemies that find their way, hills far away, sparks, menus, and an editor for levels. It is built on [window](../window) and [images](../images), which come with it.
+What most 2D games need, for [Kurz](https://kurz-lang.github.io/kurz/): sprites with animations, levels made of blocks with walls, platforms and slopes, maps from the editor Tiled, controls that feel right, a camera that follows the player, enemies that find their way, hills far away, sparks, menus, and an editor for levels, moving platforms and ladders. It is built on [window](../window) and [images](../images), which come with it.
 
 ```
 kurz install game
@@ -58,7 +58,7 @@ while window.next():
 | `sprite.width`, `.height` | The size of what can touch; make it less than the picture if that feels fairer |
 | `sprite.move(seconds)` | Moves by its speed, through everything |
 | `sprite.move_in(level, seconds)` | Moves and stops at walls; then `sprite.is_on_ground` and `sprite.is_at_wall` say what it met |
-| `sprite.run_with_keys(window, level, speed = 100, jump = 50, gravity = 800)` | The whole movement of a hero, instead of `move_in`: the arrows, space or a gamepad. `jump` is how many pixels high; it is lower when the key is let go, and counts a little too early or too late |
+| `sprite.run_with_keys(window, level, speed = 100, jump = 50, gravity = 800)` | The whole movement of a hero, instead of `move_in`: the arrows, space or a gamepad. `jump` is how many pixels high; it is lower when the key is let go, and counts a little too early or too late. On a ladder, up and down climb, and space jumps off; `sprite.is_climbing` says so |
 | `sprite.patrol(level, speed, seconds)` | For enemies, instead of `move_in`: walks, and turns around at walls and where the ground ends |
 | `sprite.angle`, `sprite.turn_to(x, y)`, `sprite.fly(speed)` | For ships and arrows, with a picture that looks to the right: how far it is turned in degrees, turns it to a place such as the mouse, and sets its speed in that direction, which `move` then uses. What touches is still the upright box |
 | `sprite.walk(way, speed, seconds)` | Goes along a way from `level.path`; whether it is still on its way |
@@ -72,10 +72,13 @@ while window.next():
 
 | Function | Does |
 |---|---|
-| `new_level(drawing, pictures, size = 16, solid = "#", platforms = "", slopes = "")` | A level drawn with letters. `solid` are the letters that stop sprites, `platforms` those that stop them only from above, and `slopes` two letters: up to the right, and down to the right, such as `"/\\"` |
+| `new_level(drawing, pictures, size = 16, solid = "#", platforms = "", slopes = "", ladders = "")` | A level drawn with letters. `solid` are the letters that stop sprites, `platforms` those that stop them only from above, and `slopes` two letters: up to the right, and down to the right, such as `"/\\"`. On `ladders`, `run_with_keys` climbs with up and down; one can stand on their top |
 | `level.take("o")` | The places of a letter as `(x, y)`, and empties them: for coins, enemies and the start |
 | `level.at(x, y)`, `level.change(x, y, "#")` | Reads and changes the block at a place in pixels, for doors, or a floor that breaks |
 | `level.path(from_x, from_y, to_x, to_y)` | The shortest way around the solid blocks, for a world seen from above. Ask again when the goal has moved, a few times a second |
+| `level.add_lift(picture, [(16, 80), (96, 80)], speed = 30, waits = 0)` | A platform that goes to and fro between places and takes along who stands on it, for sprites that use `move_in`, `run_with_keys` or `patrol`. It stops them only from above. `waits` is how many seconds it stays at both ends |
+| `level.move_lifts(seconds)` | For each picture of the game, before the sprites move |
+| `level.is_ladder(x, y)` | Whether there is a ladder at a place in pixels |
 | `level.width`, `level.height`, `level.draw(window, camera)` | |
 
 The left and right ends of a level are walls. Above and below there is nothing, so whoever falls into a gap has `sprite.y > level.height`.
@@ -96,10 +99,11 @@ It is a level like any other, for `move_in`, `run_with_keys`, `patrol`, `path` a
 |---|---|
 | `solid` | Stops sprites |
 | `platform` | Stops them only from above |
+| `ladder` | Can be climbed |
 | `slope_up`, `slope_down` | For tiles: a slope that goes up or down to the right |
 | `front` | For layers: `level.draw_front(window, camera)` draws them, after the hero |
 
-`level.objects` are the things that you put on the map: each has `name`, `kind` (its class), `x`, `y`, `width`, `height`, and `picture` if it is a tile. Hidden layers and objects are left out. Animated and flipped tiles, layers with a picture, and the parallax factor of layers work. `level.change(x, y, " ")` takes a solid tile away.
+`level.objects` are the things that you put on the map: each has `name`, `kind` (its class), `x`, `y`, `width`, `height`, and `picture` if it is a tile. A polyline has its places in `way`, for lifts: `level.add_lift(plank, thing.way)`. Hidden layers and objects are left out. Animated and flipped tiles, layers with a picture, and the parallax factor of layers work. `level.change(x, y, " ")` takes a solid tile away.
 
 These do not work, and `open_map` says so: infinite maps, maps that are not orthogonal, tiles that are not square, tilesets in `.tsx` files (embed them in the map, or export them as `.tsj`), and layer formats other than CSV. Opacity and tints are ignored.
 

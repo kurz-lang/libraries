@@ -84,16 +84,20 @@ model Sprite:
     height: int
     speed_x: float = 0
     speed_y: float = 0
-    faces_left = false
-    is_on_ground = false    # these two: after the last move_in
-    is_at_wall = false
+    faces_left: bool = false
+    is_on_ground: bool = false    # these two: after the last move_in
+    is_at_wall: bool = false
     animations: {text: Animation} = {}
-    playing = ""
+    playing: text = ""
     time: float = 0         # since the animation started
     angle: float = 0        # in degrees, clockwise: how far the picture is turned
     since_jump: float = 1   # these three are for run_with_keys: seconds since jump was pressed, and since it left the ground
     since_ground: float = 1
-    is_jumping = false
+    is_jumping: bool = false
+    is_climbing: bool = false     # on a ladder, for run_with_keys
+    lift: Lift or nothing = nothing     # what it stands on, if that moves, and where that was
+    lift_x: float = 0
+    lift_y: float = 0
 
     # hero.add_animation("run", sheet[4..7], 10)
     add_animation(name: text, pictures: [Picture], pictures_a_second: float = 8, loops = true) =
@@ -129,13 +133,29 @@ model Sprite:
         time += seconds
         is_on_ground = false
         is_at_wall = false
+        self.ride(level)
         was_on_ground := level.slopes and level.standing(self)
         far := max(abs(speed_x), abs(speed_y)) * seconds
         steps := 1 + floor(far / (level.size / 2))
         for i in 1..steps:
             if speed_x != 0: move_sideways(level, speed_x * seconds / steps)
             if speed_y != 0: move_down(level, speed_y * seconds / steps)
-            if level.slopes: self.stand_on_slope(level, was_on_ground)
+            if level.slopes and not is_climbing: self.stand_on_slope(level, was_on_ground)
+
+    # Goes along with the lift that it stands on, but not into a wall
+    ride(level: Level) =
+        if lift == nothing: return
+        now := lift
+        lift = nothing                              # if it is still on it, move_down finds that out
+        far, own_speed := now.x - lift_x, speed_x
+        if speed_y < 0 or is_climbing: return
+        if far != 0:
+            self.move_sideways(level, far)
+            speed_x = own_speed
+            is_at_wall = false
+        before := y
+        y = now.y - height
+        if level.is_solid(x, y, width, height): y = before
 
     # Controls for a game with jumps: the arrows, space or a gamepad. It gets fast and stops within a moment. A jump counts
     # a little too early or too late, and is lower when the key is let go. speed: pixels a second, jump: pixels upwards
@@ -148,16 +168,41 @@ model Sprite:
         speed_x = if speed_x < way * speed: min(way * speed, speed_x + change) else: max(way * speed, speed_x - change)
         if way != 0: faces_left = way < 0
         keys := ["up", "space", "pad_a"]
-        since_jump = if keys.any(window.was_pressed(it)): 0 else: since_jump + seconds
-        since_ground = if is_on_ground: 0 else: since_ground + seconds
+        climbs := level.ladders != "" and self.climb(window, level, speed)
+        jumps := window.was_pressed("space") or window.was_pressed("pad_a") or window.was_pressed("up") and not climbs
+        since_jump = if jumps: 0 else: since_jump + seconds
+        since_ground = if is_on_ground or climbs: 0 else: since_ground + seconds
         fastest := sqrt(2 * gravity * jump)
         if since_jump < 0.12 and since_ground < 0.09:
             speed_y = -fastest
             since_jump, since_ground, is_jumping = 1.0, 1.0, true
+            is_climbing = false
+        if is_climbing:
+            self.move_in(level, seconds)
+            if is_on_ground: is_climbing = false
+            return
         if speed_y >= 0: is_jumping = false
         if is_jumping and speed_y < -fastest * 0.4 and not keys.any(window.is_held(it)): speed_y = -fastest * 0.4
         speed_y = min(gravity / 2, speed_y + gravity * seconds)
         self.move_in(level, seconds)
+
+    # Takes hold of a ladder with up or down, and says whether it is on one. It sets the speed.
+    climb(window: Window, level: Level, speed: float): bool =
+        up := window.is_held("up") or window.is_held("pad_up") or window.stick_y() < -0.5
+        down := window.is_held("down") or window.is_held("pad_down") or window.stick_y() > 0.5
+        middle, feet := x + width / 2, y + height
+        is_there := level.is_ladder(middle, feet - 1) or level.is_ladder(middle, y + height / 2)
+        if is_climbing and not is_there and not (down and level.is_ladder(middle, feet + 1)):
+            is_climbing = false                     # over the top, or beside it
+            speed_y = 0
+            if level.is_ladder(middle, feet + 1):   # exactly onto the top, or it would sink in again by a part of a pixel
+                top := floor((feet + 1) / level.size) * level.size - height
+                if not level.is_solid(x, top, width, height): y = top
+        if not is_climbing and not is_jumping and (up and is_there or down and level.is_ladder(middle, feet + 1) and not level.is_solid(x, feet, width, 1)): is_climbing = true
+        if not is_climbing: return false
+        speed_y = if up and not down: -0.6 * speed else: if down and not up: 0.6 * speed else: 0.0
+        if speed_x == 0 and speed_y != 0: speed_x = ((floor(middle / level.size) + 0.5) * level.size - middle) * 8      # to the middle of the ladder
+        true
 
     # For enemies: walks, and turns around at walls and before the ground ends
     patrol(level: Level, speed: float, seconds: float, gravity: float = 800) =
@@ -211,7 +256,16 @@ model Sprite:
         y += distance
         row := game_last(y + height, size)
         if distance > 0 and level.slopes and level.slope_under(x + width / 2, y + height) >= 0: return
-        lands := distance > 0 and feet <= row * size and level.has_platform(x, width, row)
+        if distance > 0 and not is_climbing:
+            for found in level.lifts:
+                # A lift that went up can have come past the feet
+                if x < found.x + found.picture.width and found.x < x + width and feet <= found.y + max(0.0, -found.step_y) + 0.001 and y + height >= found.y and not level.is_solid(x, found.y - height, width, height):
+                    y = found.y - height
+                    speed_y = 0
+                    is_on_ground = true
+                    lift, lift_x, lift_y = found, found.x, found.y
+                    return
+        lands := distance > 0 and not is_climbing and feet <= row * size and level.has_platform(x, width, row)
         if lands or level.is_solid(x, y, width, height):
             y = if distance > 0: row * size - height else: (floor(y / size) + 1) * size
             speed_y = 0
@@ -273,6 +327,42 @@ game_angle(x: float, y: float): float =
 # The last block that something reaches which ends at this place
 game_last(end: float, size: int): int = ceil(end / size) - 1
 
+# A platform that goes to and fro on its way, and takes along who stands on it; see level.add_lift
+model Lift:
+    picture: Picture
+    way: [(float, float)]
+    speed: float
+    waits: float            # seconds, at both ends
+    x: float
+    y: float
+    next: int = 1                # the place of the way that it goes to
+    is_back: bool = false
+    left: float = 0         # of the waiting
+    step_y: float = 0       # how far it went last
+
+    move(seconds: float) =
+        before, rest := y, seconds
+        while rest > 0 and way.length > 1:
+            if left > 0:
+                waited := min(left, rest)
+                left -= waited
+                rest -= waited
+                continue
+            goal_x, goal_y := way[next]
+            far := sqrt((goal_x - x) * (goal_x - x) + (goal_y - y) * (goal_y - y))
+            if far > speed * rest:
+                x += (goal_x - x) * speed * rest / far
+                y += (goal_y - y) * speed * rest / far
+                rest = 0
+            else:
+                x, y = goal_x, goal_y
+                rest -= far / speed
+                if next == (if is_back: 0 else: way.length - 1):
+                    is_back = not is_back
+                    left = waits
+                next += if is_back: -1 else: 1
+        step_y = y - before
+
 # A world of square blocks, each a letter. A space is empty.
 model Level:
     rows: [[text]]
@@ -287,6 +377,8 @@ model Level:
     tiles: {int: MapTile} = {}
     objects: [MapObject] = []
     time: float = 0                 # for animated tiles
+    ladders: text = ""                    # the letters of ladders
+    lifts: [Lift] = []
 
     # The letter of a block by its column and row, or "" outside
     block(column: int, row: int): text = if 0 <= row < rows.length and 0 <= column < rows[row].length: rows[row][column] else: ""
@@ -302,7 +394,24 @@ model Level:
         for layer in layers:                        # what was solid there also disappears from a map
             if layer.tiles:
                 place := row * layer.columns + column
-                if layer.kind in ["solid", "platform"] or layer.tiles[place] > 0 and tiles[layer.tiles[place] & TILE_NUMBER].kind != "": layer.tiles[place] = 0
+                if layer.kind in ["solid", "platform", "ladder"] or layer.tiles[place] > 0 and tiles[layer.tiles[place] & TILE_NUMBER].kind != "": layer.tiles[place] = 0
+
+    # A platform that moves between places, given by its upper left corner. waits: seconds at both ends
+    add_lift(picture: Picture, way: [(float, float)], speed: float = 30, waits: float = 0): Lift =
+        if not way: fail("a lift needs a way, such as [(16, 80), (96, 80)]")
+        if speed <= 0: fail("a lift needs a speed above 0")
+        if (1..<way.length).any(way[it] == way[it - 1]): fail("a lift cannot go from a place to the same place")
+        lift := Lift(picture, way, speed, waits, way[0][0], way[0][1])
+        lifts.add(lift)
+        lift
+
+    # For each picture of the game, before the sprites move
+    move_lifts(seconds: float) =
+        for lift in lifts: lift.move(seconds)
+
+    is_ladder(x: float, y: float): bool =
+        letter := self.at(x, y)
+        letter != "" and letter in ladders
 
     # Where a letter is, in pixels, and empties those blocks: for coins, enemies and the start, which then become sprites
     take(letter: text): [(float, float)] =
@@ -323,11 +432,15 @@ model Level:
         false
 
     has_platform(x: float, box_width: float, row: int): bool =
-        if not platforms or row < 0 or row >= rows.length: return false
-        (max(0, floor(x / size))..min(rows[row].length - 1, game_last(x + box_width, size))).any(rows[row][it] in platforms)
+        if platforms == "" and ladders == "" or row < 0 or row >= rows.length: return false
+        for column in max(0, floor(x / size))..min(rows[row].length - 1, game_last(x + box_width, size)):
+            letter := rows[row][column]
+            if letter in platforms: return true
+            if letter in ladders and (row == 0 or rows[row - 1][column] not in ladders): return true       # one can stand on top of a ladder
+        false
 
     # Whether there is something to stand on at this place: ground, a platform or a slope
-    has_ground(at_x: float, feet: float): bool = self.is_solid(at_x, feet, 1, 1) or self.has_platform(at_x, 1, floor(feet / size)) or slopes != "" and self.slope_under(at_x, feet) >= 0
+    has_ground(at_x: float, feet: float): bool = self.is_solid(at_x, feet, 1, 1) or self.has_platform(at_x, 1, floor(feet / size)) or slopes != "" and self.slope_under(at_x, feet) >= 0 or lifts.any(abs(it.y - feet) < 0.01 and it.x <= at_x and at_x < it.x + it.picture.width)
 
     # How high the ground of the slope at this place is, or -1 if there is none. The feet can be just under the slope.
     slope_under(at_x: float, feet: float): float =
@@ -384,12 +497,17 @@ model Level:
         if layers:
             time += window.seconds()
             self.draw_layers(window, camera, false)
+            self.draw_lifts(window, camera)
             return
         left, top := round(camera.x), round(camera.y)
         for row in max(0, top // size)..min(rows.length - 1, (top + window.height) // size):
             for column in max(0, left // size)..min(rows[row].length - 1, (left + window.width) // size):
                 letter := rows[row][column]
                 if letter in pictures: pictures[letter].draw(window, column * size - left, row * size - top)
+        self.draw_lifts(window, camera)
+
+    draw_lifts(window: Window, camera: Camera) =
+        for lift in lifts: lift.picture.draw(window, lift.x - camera.x, lift.y - camera.y)
 
     # The layers of a map with the class "front", which are drawn after the hero
     draw_front(window: Window, camera = Camera()) = self.draw_layers(window, camera, true)
@@ -432,19 +550,19 @@ model Level:
 
 # A level drawn with letters, one line for each row of blocks. pictures says how the letters look: they all have the
 # size of a block, and higher or wider ones reach over the blocks to the right and below.
-new_level(drawing: text, pictures: {text: Picture}, size = 16, solid = "#", platforms = "", slopes = ""): Level =
+new_level(drawing: text, pictures: {text: Picture}, size = 16, solid = "#", platforms = "", slopes = "", ladders = ""): Level =
     if size < 1: fail("a block needs a size of at least 1")
     if slopes.length not in [0, 2]: fail("slopes needs two letters, such as \"/\\\\\": up to the right, and down to the right")
     lines := game_rows(drawing)
     columns := lines.max(it.length).length
     rows := lines.map(line => (line + " ".repeat(columns - line.length)).characters())
-    Level(rows, size, pictures, solid.replace(" ", ""), platforms.replace(" ", ""), slopes, columns * size, rows.length * size)
+    Level(rows, size, pictures, solid.replace(" ", ""), platforms.replace(" ", ""), slopes, columns * size, rows.length * size, ladders = ladders.replace(" ", ""))
 
 # Maps from Tiled (mapeditor.org), a free editor for levels. It saves them as JSON when their name ends with .tmj.
 TILE_NUMBER :: 0x1FFFFFFF       # the other bits of a tile's number say how it is flipped
 
 model MapLayer:
-    kind: text                  # solid, platform, front or ""
+    kind: text                  # solid, platform, ladder, front or ""
     columns: int
     tiles: [int]                # the number of the tile in each block, 0 for none
     pictures: [Picture] = []    # one for a layer that is a picture
@@ -452,12 +570,12 @@ model MapLayer:
     y: float = 0
     speed_x: float = 1          # of the camera
     speed_y: float = 1
-    repeats = false
-    reach = 0                   # how much larger than a block its largest picture is
+    repeats: bool = false
+    reach: int = 0                   # how much larger than a block its largest picture is
 
 model MapTile:
     picture: Picture
-    kind: text                  # solid, platform, slope_up, slope_down or ""
+    kind: text                  # solid, platform, ladder, slope_up, slope_down or ""
     frames: [(int, int)]        # the number of a tile and how many milliseconds it is shown, if it is animated
     flipped: {int: Picture} = {}
 
@@ -470,12 +588,14 @@ model MapObject:
     width: float
     height: float
     picture: Picture or nothing = nothing
+    way: [(float, float)] = []  # the places of a polyline or polygon, for level.add_lift
 
 # What the files hold, as far as it is used here
 model TiledFrame(duration: int, tileid: int)
 model TiledTile(id: int, type: text = "", image: text = "", animation: [TiledFrame] = [])
 model TiledSet(firstgid: int = 0, source: text = "", image: text = "", tilewidth: int = 0, tileheight: int = 0, tilecount: int = 0, columns: int = 0, margin: int = 0, spacing: int = 0, tiles: [TiledTile] = [])
-model TiledThing(name: text = "", type: text = "", x: float = 0, y: float = 0, width: float = 0, height: float = 0, gid: int = 0, visible: bool = true)
+model TiledThing(name: text = "", type: text = "", x: float = 0, y: float = 0, width: float = 0, height: float = 0, gid: int = 0, visible: bool = true, polyline: [TiledPoint] = [], polygon: [TiledPoint] = [])
+model TiledPoint(x: float, y: float)
 model TiledLayer(type: text, name: text = "", class: text = "", width: int = 0, data: [int] = [], objects: [TiledThing] = [], layers: [TiledLayer] = [], image: text = "", repeatx: bool = false, offsetx: float = 0, offsety: float = 0, parallaxx: float = 1, parallaxy: float = 1, visible: bool = true)
 model TiledMap(width: int, height: int, tilewidth: int, tileheight: int, layers: [TiledLayer], tilesets: [TiledSet])
 model TiledKind(orientation: text = "", infinite: bool = false, layers: [TiledFormat] = [])
@@ -498,7 +618,7 @@ open_map(path: text): Level =
     if is_packed_map(kind.layers): fail("{path}: in Tiled, set the Tile Layer Format to CSV, under Map > Map Properties")
     map := from_json(words, TiledMap)
     if map.tilewidth != map.tileheight: fail("{path}: the tiles of a map need to be square, not {map.tilewidth} by {map.tileheight}")
-    level := Level((0..<map.height).map([" "] * map.width), map.tilewidth, {}, "#", "-", "/\\", map.width * map.tilewidth, map.height * map.tilewidth)
+    level := Level((0..<map.height).map([" "] * map.width), map.tilewidth, {}, "#", "-", "/\\", map.width * map.tilewidth, map.height * map.tilewidth, ladders = "H")
     for set in map.tilesets: open_tiles(level, set, game_folder(path))
     add_layers(level, map.layers, game_folder(path), 0, 0)
     level
@@ -524,7 +644,7 @@ open_tiles(level: Level, set: TiledSet, folder: text) =
         level.tiles[first + id] = MapTile(picture, kind, frames)
 
 add_layers(level: Level, layers: [TiledLayer], folder: text, x: float, y: float) =
-    letters := {solid = "#", platform = "-", slope_up = "/", slope_down = "\\"}
+    letters := {solid = "#", platform = "-", ladder = "H", slope_up = "/", slope_down = "\\"}
     for layer in layers:
         if not layer.visible: continue
         left, top := x + layer.offsetx, y + layer.offsety
@@ -543,6 +663,7 @@ add_layers(level: Level, layers: [TiledLayer], folder: text, x: float, y: float)
         for thing in layer.objects:
             if not thing.visible: continue
             place := MapObject(thing.name, thing.type, left + thing.x, top + thing.y, thing.width, thing.height)
+            place.way = (thing.polyline + thing.polygon).map((left + thing.x + it.x, top + thing.y + it.y))
             if thing.gid != 0:                      # a tile that was put there stands on its place
                 place.picture = level.tile_picture(thing.gid)
                 place.y -= thing.height
@@ -556,7 +677,7 @@ model Camera:
     speed: float = 0        # how fast it comes after the sprite: 0 is at once, 5 is softly
     true_x: float = 0       # where it is without shaking, and not rounded
     true_y: float = 0
-    has_started = false
+    has_started: bool = false
     strength: float = 0     # of the shaking, in pixels
     shakes_for: float = 0
 
@@ -591,7 +712,7 @@ model OneParticle(x: float, y: float, speed_x: float, speed_y: float, left: floa
 
 model Particles:
     all: [OneParticle] = []
-    most = 2000             # the oldest go when there are more
+    most: int = 2000             # the oldest go when there are more
 
     # Throws some from one place in every direction. gravity in move pulls them down.
     burst(x: float, y: float, count = 20, color = "white", speed: float = 80, seconds: float = 0.6, size = 1) =
@@ -622,8 +743,8 @@ model GameButton:
     y: float
     width: int
     height: int
-    color = "#3b5dc9"
-    light = "#5b7dff"       # with the mouse on it
+    color: text = "#3b5dc9"
+    light: text = "#5b7dff"       # with the mouse on it
 
     is_under(window: Window): bool =
         mouse_x, mouse_y := window.mouse_x(), window.mouse_y()
@@ -640,10 +761,10 @@ model GameButton:
 model GameMenu:
     title: text
     choices: [text]
-    now = 0
-    color = "white"
-    light = "yellow"
-    mouse = -1              # where the mouse was, so that it only takes over when it moves
+    now: int = 0
+    color: text = "white"
+    light: text = "yellow"
+    mouse: int = -1              # where the mouse was, so that it only takes over when it moves
 
     top(window: Window): int = max(0, (window.height - choices.length * 14 - 30) // 2)
 
@@ -907,6 +1028,11 @@ test "maps from Tiled: solid layers, slopes and mistakes":
         s.speed_x, s.speed_y = 10.0, s.speed_y + 5
         s.move_in(level, 1 / 60)
     check(s.x == 14 and s.y == 0 and s.is_on_ground, "{s.x} {s.y}")
+    way := "\{\"type\": \"objectgroup\", \"objects\": [\{\"type\": \"lift\", \"x\": 2, \"y\": 4, \"width\": 0, \"height\": 0, \"polyline\": [\{\"x\": 0, \"y\": 0}, \{\"x\": 6, \"y\": -2.5}]}]}"
+    save_map("climb", layer("ladder", "[0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]") + ", " + way, set)
+    level = open_map("cache/maps/climb.tmj")
+    check(level.is_ladder(5, 1) and not level.is_ladder(1, 1) and level.has_ground(5, 0) and not level.has_ground(5, 4))
+    check(level.objects[0].way == [(2.0, 4.0), (8.0, 1.5)] and level.add_lift(level.tiles[1].picture, level.objects[0].way).x == 2)
     save_map("endless", "", set, ", \"infinite\": true")
     save_map("packed", "\{\"type\": \"group\", \"layers\": [\{\"type\": \"tilelayer\", \"encoding\": \"base64\", \"data\": \"AAAA\", \"width\": 4}]}", set)
     save_map("xml", "", "\{\"firstgid\": 1, \"source\": \"a.tsx\"}")
@@ -914,6 +1040,108 @@ test "maps from Tiled: solid layers, slopes and mistakes":
     check(open_wrong("packed.tmj").has("CSV"))
     check(open_wrong("xml.tmj").has("embed this tileset"))
     check(open_wrong("a.tmx").has("save the map as .tmj"))
+
+test "lifts":
+    level := new_level("          \n          \n          \n          \n          \n          \n#   #     ", {}, size = 10)
+    plank := picture_of(new_image(20, 4, "red"))
+    lift := level.add_lift(plank, [(10, 40), (60, 40)], 50, 0.5)
+    for i in 1..60: level.move_lifts(1 / 60)
+    check(abs(lift.x - 60) < 0.001 and lift.y == 40)
+    for i in 1..30: level.move_lifts(1 / 60)
+    check(abs(lift.x - 60) < 0.001)
+    for i in 1..30: level.move_lifts(1 / 60)
+    check(abs(lift.x - 35) < 0.001, "{lift.x}")
+    for i in 1..60: level.move_lifts(1 / 60)
+    check(abs(lift.x - 10) < 0.001)
+    # who stands on it goes along, sideways and up and down, at any speed
+    for (way, speed) in [([(10.0, 50.0), (60.0, 50.0)], 40), ([(30.0, 50.0), (30.0, 15.0)], 40), ([(10.0, 50.0), (60.0, 15.0), (10.0, 15.0)], 300), ([(30.0, 50.0), (30.0, 15.0)], 900)]:
+        level.lifts = []
+        lift = level.add_lift(plank, way, speed)
+        s := Sprite(way[0][0] + 5, way[0][1] - 10, 8, 10)
+        s.speed_y = 13.0
+        s.move_in(level, 1 / 60)
+        check(s.is_on_ground)
+        for i in 1..300:
+            level.move_lifts(1 / 60)
+            s.speed_y += 13
+            s.move_in(level, 1 / 60)
+            check(s.is_on_ground and abs(s.y - (lift.y - 10)) < 0.001 and abs(s.x - lift.x - 5) < 0.001, "{way} {i}: {s.x} {s.y}, {lift.x} {lift.y}")
+    # it can jump up through one, fall off its end, and a wall holds it back
+    level.lifts = []
+    lift = level.add_lift(plank, [(30, 40)])
+    s := Sprite(35, 45, 8, 10, speed_y = -200)
+    s.move_in(level, 0.1)
+    check(abs(s.y - 25) < 0.001 and s.lift == nothing)
+    s.speed_y = 200.0
+    s.move_in(level, 0.1)
+    check(s.y == 30 and s.is_on_ground and s.lift != nothing)
+    s.x = 50.0
+    s.speed_y = 10.0
+    s.move_in(level, 0.1)
+    check(not s.is_on_ground and s.y == 31 and s.lift == nothing)
+    walls := new_level("      \n     #\n      ", {}, size = 10)
+    lift = walls.add_lift(plank, [(0, 20), (40, 20)], 60)
+    s = Sprite(5, 10, 8, 10)
+    for i in 1..40:
+        walls.move_lifts(1 / 60)
+        s.speed_y += 13
+        s.move_in(walls, 1 / 60)
+        check(s.is_on_ground and s.x <= 42)
+    check(s.x == 42 and s.y == 10, "{s.x} {s.y}")
+    check((try: level.add_lift(plank, [(1, 1), (1, 1)]).x catch: -1) == -1)
+
+test "ladders":
+    test_window()
+    w := open_window("test", 60, 60)
+    level := new_level("""
+        
+        
+        
+  ###H##
+     H  
+     H  
+     H  
+########
+""", {}, size = 10, ladders = "H")
+    s := Sprite(46, 60, 8, 10)
+    hold(key, frames) =
+        press(key)
+        for i in 1..frames:
+            s.run_with_keys(w, level)
+            check(w.next())
+        release(key)
+    hold("right", 1)
+    check(s.is_on_ground and not s.is_climbing)
+    s.x = 53.0
+    hold("up", 20)
+    check(s.is_climbing and s.y < 45 and s.y > 35 and abs(s.x - 51) < 0.5, "{s.x} {s.y}")
+    here := s.y
+    hold("a", 30)
+    check(s.is_climbing and s.y == here)            # it holds on
+    hold("up", 60)
+    check(not s.is_climbing and s.is_on_ground and s.y == 20, "on top: {s.y}")
+    hold("a", 30)
+    check(s.is_on_ground and s.y == 20)
+    hold("down", 80)
+    check(not s.is_climbing and s.is_on_ground and s.y == 60, "down again: {s.y}")
+    hold("up", 10)
+    check(s.is_climbing)
+    hold("space", 3)
+    check(not s.is_climbing and s.speed_y < 0)      # it jumps off
+    hold("a", 60)
+    check(s.is_on_ground and s.y == 60)
+    s.x = 20.0
+    hold("up", 3)
+    check(not s.is_climbing and s.speed_y < 0)      # away from the ladder, up still jumps
+    hold("a", 60)
+    for part in 0..<100:                            # from any height, also between two pixels
+        s.x, s.y, s.speed_y = 51.0, 45 + part / 100, 0.0
+        hold("up", 45)
+        check(not s.is_climbing and s.is_on_ground and s.y == 20, "from {45 + part / 100}: {s.y}")
+    s.x, s.y = 40.0, 20.0
+    hold("right", 40)
+    check(s.y == 20 and s.x > 60 and s.is_on_ground, "over the top: {s.x} {s.y}")
+    w.close()
 
 test "standing, and falling off an edge":
     level := new_level("     \n     \n##   ", {}, size = 10)
